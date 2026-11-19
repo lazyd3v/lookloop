@@ -43,8 +43,11 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
     networkPolicy: "allow-all",
   });
   const run = async (program: string, args: string[], sudo = false) => {
-    const command = await sandbox.runCommand({ cmd: program, args, cwd: "/vercel/sandbox", sudo });
-    if (command.exitCode !== 0) throw new Error(`Sandbox ${program} exited with code ${command.exitCode}.`);
+    const command = await sandbox.runCommand({ cmd: program, args, sudo });
+    if (command.exitCode !== 0) {
+      if (program === "apt-get") console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
+      throw new Error(`Sandbox ${program} exited with code ${command.exitCode}.`);
+    }
     return command.stdout();
   };
   try {

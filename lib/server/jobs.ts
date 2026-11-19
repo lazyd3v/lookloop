@@ -86,7 +86,7 @@ export async function runJob(id: string, clips: SourceClip[], createdAt: number)
     const { buildReelSpec } = await import('@/lib/reel-catalog');
     await mark('completed', 100, 'Your reel is ready.', { ...result, uiSpec: buildReelSpec(result, layout) });
   } catch (error) {
-    console.error('LookLoop job failed', id, stage, error instanceof Error ? error.name : 'Error');
+    console.error('LookLoop job failed', id, stage, error instanceof Error ? `${error.name}: ${error.message.replace(/https?:\/\/\S+/gi, '[url]').replace(/“[^”]+”/g, '[clip]').slice(0, 250)}` : 'Error');
     const errors: Record<string, string> = {
       media: 'Could not read these clips. Use supported video files with at least 15 seconds total.',
       analysis: 'The video analysis service could not finish. Try again later.',

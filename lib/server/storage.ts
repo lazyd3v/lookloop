@@ -35,3 +35,22 @@ export async function objectSize(path: string) {
   localOnly();
   return (await stat(/*turbopackIgnore: true*/ localPath(path))).size;
 }
+
+export async function streamObject(path: string, range?: string) {
+  if (usesBlob()) {
+    const result = await get(path, { access: 'private', ...(range ? { headers: { Range: range } } : {}) });
+    if (!result || result.statusCode !== 200) return null;
+    return { stream: result.stream, length: result.blob.size, contentRange: result.headers.get('content-range') };
+  }
+  localOnly();
+  try {
+    const file = await import('node:fs/promises').then(fs => fs.open(/*turbopackIgnore: true*/ localPath(path), 'r'));
+    try {
+      const { size } = await file.stat();
+      return { stream: file.readableWebStream({ autoClose: true }) as ReadableStream<Uint8Array>, length: size, contentRange: null };
+    } catch (err) { await file.close(); throw err; }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
