@@ -21,4 +21,6 @@ npm run test:media
 
 Production requires a Vercel project with a private Blob store (`BLOB_READ_WRITE_TOKEN`), available Sandbox and AI Gateway quota via Vercel identity, plus strong server-only `LOOKLOOP_PASSWORD` and `LOOKLOOP_EVE_SECRET` values. Never check those values into Git. Production does not allow synthetic mode.
 
+Set `LOOKLOOP_FFMPEG_SNAPSHOT` to a snapshot in the same project with `ffmpeg`, `ffprobe`, and `fonts-dejavu-core` installed. This removes package downloads from normal processing. If no snapshot is configured or it has expired, setup uses time-limited official Ubuntu HTTPS repositories. Input videos are staged only after sandbox egress has been disabled.
+
 This MVP is for private testing. It does not publish to social media or generate footage. Remove test clips and rendered files from the project's Blob store when no longer needed.

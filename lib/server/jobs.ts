@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { produceReel } from '@/lib/pipeline/media';
+import { MediaSetupError, produceReel } from '@/lib/pipeline/media';
 import { analyzeVisuals } from '@/lib/pipeline/vision';
 import { validatePlan, type SourceClip } from '@/lib/pipeline/plan';
 import { planEdit } from '@/lib/agent/editor';
@@ -36,7 +36,7 @@ export async function runJob(id: string, clips: SourceClip[], createdAt: number)
     setState(id, { status, progress, message, result, createdAt });
   let stage = 'media';
   try {
-    await mark('processing', 10, 'Reading and sampling your clips…');
+    await mark('processing', 10, 'Starting the video processor…');
     const sizes = await Promise.all(clips.map(async (clip) => {
       const size = await objectSize(clip.pathname);
       if (!size || size > MAX_CLIP_BYTES) throw new Error('Invalid clip size.');
@@ -86,8 +86,10 @@ export async function runJob(id: string, clips: SourceClip[], createdAt: number)
     const { buildReelSpec } = await import('@/lib/reel-catalog');
     await mark('completed', 100, 'Your reel is ready.', { ...result, uiSpec: buildReelSpec(result, layout) });
   } catch (error) {
+    if (error instanceof MediaSetupError) stage = 'setup';
     console.error('LookLoop job failed', id, stage, error instanceof Error ? `${error.name}: ${error.message.replace(/https?:\/\/\S+/gi, '[url]').replace(/“[^”]+”/g, '[clip]').slice(0, 250)}` : 'Error');
     const errors: Record<string, string> = {
+      setup: 'The video processor could not start. Try Generate Reel again to reuse your uploaded clips.',
       media: 'Could not read these clips. Use supported video files with at least 15 seconds total.',
       analysis: 'The video analysis service could not finish. Try again later.',
       plan: 'Eve could not create a valid edit from these clips. Try a different set.',

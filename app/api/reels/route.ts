@@ -5,6 +5,7 @@ import { authorized, validOrigin } from '@/lib/server/access';
 import { validClipPath } from '@/lib/server/media-paths';
 import { jobState, runJob, setState } from '@/lib/server/jobs';
 import { readObject, usesBlob, writeObject } from '@/lib/server/storage';
+import { jobTimedOut } from '@/lib/server/job-timeout';
 
 export const maxDuration = 300;
 export const runtime = 'nodejs';
@@ -24,12 +25,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Use distinct video files.' }, { status: 400 });
   }
   const fingerprint = createHash('sha256').update(JSON.stringify(clips.map(c => c.pathname))).digest('hex');
-  const cachePath = `requests/${fingerprint}.txt`;
-  const existing = await readObject(cachePath);
-  if (existing) {
+  let cachePath = `requests/${fingerprint}.txt`;
+  for (;;) {
+    const existing = await readObject(cachePath);
+    if (!existing) break;
     const jobId = Buffer.from(existing).toString('utf8');
-    if (await jobState(jobId)) return NextResponse.json({ jobId }, { status: 202 });
-    return NextResponse.json({ error: 'This reel is starting. Try again in a moment.' }, { status: 409 });
+    const job = await jobState(jobId);
+    if (!job) return NextResponse.json({ error: 'This reel is starting. Try again in a moment.' }, { status: 409 });
+    if (job.status !== 'failed' && !jobTimedOut(job)) return NextResponse.json({ jobId }, { status: 202 });
+    // A unique retry key preserves single-start behavior for concurrent retries.
+    cachePath = `requests/${fingerprint}-${jobId}.txt`;
   }
   const jobId = randomUUID();
   const createdAt = Date.now();

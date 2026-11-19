@@ -9,6 +9,16 @@ import {
 } from "./plan";
 
 const exec = promisify(execFile);
+const OVERLAY_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
+
+// Only needed for local experimentation or deployments without a prepared image.
+// Limit individual HTTP requests as well as the full apt command.
+const APT_LIMITS = [
+  "-o", "Acquire::Retries=0",
+  "-o", "Acquire::http::Timeout=8",
+  "-o", "Acquire::https::Timeout=8",
+  "-o", "Acquire::ForceIPv4=true",
+];
 
 type MediaVM = {
   run: (program: string, args: string[]) => Promise<string>;
@@ -20,6 +30,13 @@ type LoadSource = (source: SourceClip) => Promise<Buffer>;
 type Mode = "sandbox" | "local";
 export type Sample = { second: number; image: Buffer };
 export type PreparedClip = ClipMetadata & { samples: Sample[] };
+
+export class MediaSetupError extends Error {
+  constructor(cause: unknown) {
+    super("The video processor could not initialize.", { cause });
+    this.name = "MediaSetupError";
+  }
+}
 
 async function createMediaVM(mode: Mode): Promise<MediaVM> {
   if (mode === "local") {
@@ -35,31 +52,70 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
     };
   }
 
-  const { Sandbox } = await import("@vercel/sandbox");
-  const sandbox = await Sandbox.create({
+  const { APIError, Sandbox } = await import("@vercel/sandbox");
+  const snapshotId = process.env.LOOKLOOP_FFMPEG_SNAPSHOT?.trim();
+  const vmOptions = {
     persistent: false,
     resources: { vcpus: 2 },
     timeout: 295_000,
-    networkPolicy: "allow-all",
-  });
-  const run = async (program: string, args: string[], sudo = false) => {
-    const command = await sandbox.runCommand({ cmd: program, args, sudo });
+  } as const;
+  // A prepared snapshot boots with no egress, even during verification.
+  let fromSnapshot = false;
+  const sandbox = await (async () => {
+    if (snapshotId) {
+      try {
+        const vm = await Sandbox.create({ ...vmOptions, signal: AbortSignal.timeout(25_000),
+          networkPolicy: "deny-all", source: { type: "snapshot", snapshotId } });
+        fromSnapshot = true;
+        return vm;
+      } catch (cause) {
+        if (!(cause instanceof APIError) || ![404, 410].includes(cause.response.status)) throw cause;
+        console.warn("LookLoop media snapshot is unavailable; falling back to bounded HTTPS setup.");
+      }
+    }
+    return Sandbox.create({ ...vmOptions, signal: AbortSignal.timeout(25_000), networkPolicy: "allow-all" });
+  })().catch((cause: unknown) => { throw new MediaSetupError(cause); });
+  const run = async (program: string, args: string[], sudo = false, timeoutMs?: number) => {
+    const command = await sandbox.runCommand({
+      cmd: program,
+      args,
+      sudo,
+      ...(timeoutMs && { timeoutMs }),
+      ...(sudo && { env: { DEBIAN_FRONTEND: "noninteractive" } }),
+    });
     if (command.exitCode !== 0) {
       if (program === "apt-get") console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
       throw new Error(`Sandbox ${program} exited with code ${command.exitCode}.`);
     }
     return command.stdout();
   };
+  const checkTools = async () => {
+    await Promise.all([
+      run("ffmpeg", ["-version"], false, 5_000),
+      run("ffprobe", ["-version"], false, 5_000),
+      run("test", ["-r", OVERLAY_FONT], false, 5_000),
+    ]);
+  };
   try {
-    try { await run("ffmpeg", ["-version"]); }
-    catch {
-      await run("apt-get", ["update", "-qq"], true);
-      await run("apt-get", ["install", "-qq", "-y", "--no-install-recommends", "ffmpeg", "fonts-dejavu-core"], true);
+    if (fromSnapshot) {
+      // Fail closed rather than attempting package installation against private inputs.
+      await checkTools();
+    } else {
+      try { await checkTools(); }
+      catch {
+        // On the Vercel Ubuntu image, HTTPS reaches the official mirrors reliably;
+        // HTTP was observed to hang. Leave other repositories and trust unchanged.
+        await run("sed", ["-i", "-E", 's#http://((archive|security)\\.ubuntu\\.com/ubuntu/?)([[:space:]]|$)#https://\\1\\3#g',
+          "/etc/apt/sources.list.d/ubuntu.sources"], true, 5_000);
+        await run("apt-get", [...APT_LIMITS, "-o", "APT::Update::Error-Mode=any", "update", "-qq"], true, 55_000);
+        await run("apt-get", [...APT_LIMITS, "install", "-qq", "-y", "--no-install-recommends", "ffmpeg", "fonts-dejavu-core"], true, 65_000);
+        await checkTools();
+      }
+      await sandbox.update({ networkPolicy: "deny-all" }, { signal: AbortSignal.timeout(10_000) });
     }
-    await sandbox.update({ networkPolicy: "deny-all" });
-  } catch (error) {
-    await sandbox.stop().catch(() => undefined);
-    throw error;
+  } catch (cause) {
+    await sandbox.stop({ signal: AbortSignal.timeout(8_000) }).catch(() => undefined);
+    throw new MediaSetupError(cause);
   }
   return {
     run,
@@ -149,7 +205,7 @@ async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan
       const overlayFile = `overlay-${i}.txt`;
       await vm.write(overlayFile, Buffer.from(text, "utf8"));
       // No model text is interpolated into a command or interpreted as drawtext directives.
-      filter.push(`drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile=${overlayFile}:expansion=none:fontsize=${Math.min(32, Math.floor(625 / Math.max(1, text.length * 0.95)))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=h*0.78`);
+      filter.push(`drawtext=fontfile=${OVERLAY_FONT}:textfile=${overlayFile}:expansion=none:fontsize=${Math.min(32, Math.floor(625 / Math.max(1, text.length * 0.95)))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=h*0.78`);
     }
     const out = `part-${i}.mp4`;
     await vm.run("ffmpeg", [

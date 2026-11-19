@@ -105,7 +105,6 @@ export default function Home() {
             return;
           }
           if (state.status === "failed") {
-            uploadCache.current.clear();
             setError(state.message || "Couldn’t finish the Reel. Check your clips and try again.");
             sessionStorage.removeItem("lookloop-job");
             setJobId(null); setProgress(null); return;
