@@ -1,6 +1,6 @@
 # LookLoop
 
-A private MVP for turning 3–6 clips into one 15–30 second portrait Reel. Upload MP4, MOV, or WebM (max 100 MB per clip and 350 MB combined), generate, preview, and download.
+A private MVP for turning 3–6 clips into one 15–30 second portrait Reel. Upload MP4 or MOV (max 100 MB per clip and 350 MB combined), generate, preview, and download.
 
 ## How it works
 

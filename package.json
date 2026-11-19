@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:media": "node --import tsx --test tests/media.test.ts"
+    "test:media": "node --import tsx --test tests/media.test.ts",
+    "test:ui": "node --import tsx --test tests/reel-catalog.test.ts tests/reel-renderer.test.tsx"
   },
   "engines": {
     "node": "24.x"

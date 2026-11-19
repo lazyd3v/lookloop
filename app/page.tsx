@@ -7,7 +7,7 @@ import { ReelReview } from "./reel-review";
 import { reelResultSchema, type ReelResult } from "@/lib/reel-catalog";
 
 const minFiles = 3, maxFiles = 6, maxBytes = 100_000_000, maxTotalBytes = 350_000_000;
-const mediaTypes: Record<string, string> = {mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm"};
+const mediaTypes: Record<string, string> = {mp4: "video/mp4", mov: "video/quicktime"};
 const jobShape = z.object({
   status: z.enum(["queued", "processing", "completed", "failed"]),
   progress: z.number().finite().optional(),
@@ -105,6 +105,7 @@ export default function Home() {
             return;
           }
           if (state.status === "failed") {
+            uploadCache.current.clear();
             setError(state.message || "Couldn’t finish the Reel. Check your clips and try again.");
             sessionStorage.removeItem("lookloop-job");
             setJobId(null); setProgress(null); return;
@@ -142,8 +143,8 @@ export default function Home() {
     const next = [...inputs];
     for (const file of files) {
       if (next.length >= maxFiles) { warning = "A Reel can use up to 6 clips."; break; }
-      if (!Object.hasOwn(mediaTypes, ext(file.name)) || !file.size || file.size > maxBytes || file.name.length > 220) {
-        warning = "Use MP4, MOV, or WebM clips up to 100 MB each, with short filenames.";
+      if (!Object.hasOwn(mediaTypes, ext(file.name)) || !file.size || file.size > maxBytes || file.name.length > 150) {
+        warning = "Use MP4 or MOV clips up to 100 MB each, with short filenames.";
         continue;
       }
       if (next.some((item) => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) continue;
@@ -190,7 +191,7 @@ export default function Home() {
         const prior = uploadCache.current.get(id);
         let pathname = prior;
         if (!pathname && mode.direct) {
-          const path = `clips/${id}.${ext(file.name)}`;
+          const path = `clips/${crypto.randomUUID()}.${ext(file.name)}`;
           const blob = await upload(path, file, {access:"private", contentType, handleUploadUrl:"/api/uploads", multipart:true,
             onUploadProgress: ({percentage}) => setProgress({label:"Uploading source clips", percent:Math.round((step + percentage / 100) / inputs.length * 25),detail:`Uploading clip ${step + 1} of ${inputs.length}`}),
           });
@@ -245,7 +246,7 @@ export default function Home() {
       </section> :
       <section className="panel work-panel" aria-labelledby="input-title">
         <div className="section-heading"><div><p className="eyebrow">01 / SOURCE FOOTAGE</p><h2 id="input-title">Add your clips</h2></div><span className="file-count">{inputs.length} / {maxFiles}</span></div>
-        <input ref={inputRef} type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" multiple onChange={picked} hidden />
+        <input ref={inputRef} type="file" accept=".mp4,.mov,video/mp4,video/quicktime" multiple onChange={picked} hidden />
         {inputs.length < maxFiles && !progress && <button type="button" className={"dropzone" + (dragging ? " dragging" : "")}
           onDragOver={(event) => {event.preventDefault();setDragging(true);}} onDragLeave={() => setDragging(false)}
           onDrop={(event) => {event.preventDefault();setDragging(false);addFiles(Array.from(event.dataTransfer.files));}}
@@ -253,7 +254,7 @@ export default function Home() {
           <span className="feature-icon"><Icon name="upload" /></span>
           <strong>{inputs.length ? "Add more clips" : "Drop your videos here"}</strong>
           <span><b>Choose files</b> or drag and drop</span>
-          <small>MP4, MOV, WebM · Up to 100 MB each · 350 MB total</small>
+          <small>MP4 or MOV · Up to 2 min and 100 MB per clip · 350 MB total</small>
         </button>}
         {inputs.length > 0 && <ul className="input-list" aria-label="Source clips">{inputs.map((input,index) => <li className="input-clip" key={input.id}>
           <div className="thumb"><Icon name="film" size={18}/><video muted playsInline preload="metadata" src={input.url + "#t=0.1"} aria-hidden="true" onError={(e) => {e.currentTarget.hidden=true;}}/></div>
@@ -265,7 +266,7 @@ export default function Home() {
           <progress max={100} value={progress.percent ?? undefined} aria-label={progress.label}/></div>}
         {error && <p className="notice" role="alert">{error}</p>}
         <div className="panel-foot">
-          <p>{jobId ? "You can come back to this tab to check your edit." : "Use 3–6 real clips. Nothing gets posted automatically."}</p>
+          <p>{jobId ? "You can come back to this tab to check your edit." : "Use 3–6 real clips with 15+ seconds total. Nothing is posted automatically."}</p>
           {!progress && jobId ? <div className="retry"><button className="text-button" onClick={() => restart()}>Start over</button><button className="button primary" onClick={reopen}>Reopen edit <Icon name="arrow" size={18}/></button></div> :
             <button className="button primary" type="button" disabled={inputs.length < minFiles || Boolean(progress)} onClick={() => void generate()}><Icon name="spark" size={18}/> Generate Reel <Icon name="arrow" size={18}/></button>}
         </div>

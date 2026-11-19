@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
   if (process.env.VERCEL === '1') return NextResponse.json({ error: 'Private Blob storage is not configured.' }, { status: 503 });
   const ext = videoExtension(req.nextUrl.searchParams.get('name') || '');
   if (!ext || Number(req.headers.get('content-length')) > MAX_CLIP_BYTES || !req.body) {
-    return NextResponse.json({ error: 'Upload MP4, MOV or WebM, up to 100 MB.' }, { status: 400 });
+    return NextResponse.json({ error: 'Upload MP4 or MOV, up to 100 MB.' }, { status: 400 });
   }
   const reader = req.body.getReader();
   const chunks: Buffer[] = [];
