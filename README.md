@@ -29,16 +29,23 @@ This MVP is for private testing. It does not publish to social media or generate
 
 ### Analysis cost and limits
 
-Analysis defaults to `google/gemini-3-flash`. The server can set
-`LOOKLOOP_ANALYSIS_MODEL` to `google/gemini-3.1-flash-lite` or
-`google/gemini-3.8-flash`. Only the compressed analysis proxies go through
+Analysis defaults to `google/gemini-4-hydrogen` with low thinking effort.
+[AI Gateway lists Hydrogen](https://vercel.com/ai-gateway/models/google/gemini-4-hydrogen)
+from $1.50 (input) and $7.50 (output) per million tokens. The server can set
+`LOOKLOOP_ANALYSIS_MODEL` to `google/gemini-3-flash`,
+`google/gemini-3.1-flash-lite`, or `google/gemini-3.8-flash`. Changing
+models allows a new reel from the same uploads rather than reusing an earlier edit.
+Only the compressed analysis proxies go through
 AI Gateway; the render uses the original inputs. A reel analyzes at most
 six 120-second clips, one bounded request each, with a requested 3 fps and
 low media resolution, at most 2,700 output tokens per clip, and no SDK
-retries. At Google's published 70 video tokens per frame for low resolution,
-six maximum-length clips represent about 151,200 video tokens, before audio,
-prompt and output tokens. Actual Gateway cost depends on routing, provider
-usage and audio; enforce account-wide hard spending limits in AI Gateway.
+retries. Using Google's 70 video tokens per frame as an estimate, six
+maximum-length clips represent about 151,200 video tokens (about $0.23 at
+Hydrogen's listed base rate), before audio and prompt tokens. The configured
+output limit adds at most 16,200 tokens (about $0.12 at that rate) across
+six clips; this excludes Eve's separate editing call. Actual Gateway cost
+depends on routing, provider usage and audio; enforce account-wide hard
+spending limits in AI Gateway.
 Warm instances reuse content-hashed analysis results for 15 minutes. Private
 Blob also caches the validated observations for seven days across workers.
 The cache does not store media, source filenames or credentials. Expired

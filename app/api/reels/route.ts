@@ -6,6 +6,7 @@ import { validClipPath, validJobId } from '@/lib/server/media-paths';
 import { jobState, runJob, setState } from '@/lib/server/jobs';
 import { readObject, usesBlob, writeObject } from '@/lib/server/storage';
 import { jobTimedOut } from '@/lib/server/job-timeout';
+import { resolveAnalysisModel } from '@/lib/pipeline/vision';
 
 export const maxDuration = 300;
 export const runtime = 'nodejs';
@@ -24,9 +25,12 @@ export async function POST(req: NextRequest) {
   if (new Set(clips.map(c => c.id)).size !== clips.length || new Set(clips.map(c => c.pathname)).size !== clips.length) {
     return NextResponse.json({ error: 'Use distinct video files.' }, { status: 400 });
   }
-  // Reuse completed jobs only within the same analysis generation. Legacy frame-only
-  // results must not mask a new video analysis for the same retained uploads.
-  const fingerprint = createHash('sha256').update(JSON.stringify(['motion-audio-v1', ...clips.map(c => c.pathname)])).digest('hex');
+  // Reuse jobs only for the same analysis generation and resolved model.
+  // A new model can re-edit retained uploads without re-uploading.
+  const analysisModel = resolveAnalysisModel();
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify(['motion-audio-v1', analysisModel, ...clips.map(c => c.pathname)]))
+    .digest('hex');
   let cachePath = `requests/${fingerprint}.txt`;
   let slotOpen = false;
   for (let attempt = 0; attempt < 24; attempt++) {
