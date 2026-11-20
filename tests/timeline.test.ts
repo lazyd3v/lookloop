@@ -53,3 +53,21 @@ test("recovers transport formatting without weakening rejected ranges", () => {
   assert.deepEqual(observation.avoidWindows.map(({startSec,endSec,kind}) => ({startSec,endSec,kind})), [{startSec:3.5,endSec:5,kind:"other"}]);
   assert.throws(() => recoverClipObservation(JSON.stringify({...raw, avoidWindows:[{startSec:"unreadable",endSec:5}]})));
 });
+
+test("accepts three clean cuts from two sources but not a single source", () => {
+  const longerClips = clips.map(clip => ({ ...clip, durationSec: 20 }));
+  const timelines = [
+    ...longerClips.slice(0, 2).map(clip => mapClipAnalysis({
+      ...input, usableWindows: [{ startSec: 0, endSec: 20 }],
+      avoidWindows: [...input.avoidWindows, { startSec: 7, endSec: 8, kind: "shake", reason: "Localized shake" }],
+    }, clip)),
+    mapClipAnalysis({ ...input, usableWindows: [], avoidWindows: [] }, longerClips[2]),
+  ];
+  const segments = [[0, 1, 6], [1, 1, 6], [0, 9, 14]].map(([clip, startSec, endSec]) =>
+    ({ ...plan.segments[0], clipId: longerClips[clip].id, startSec, endSec }));
+  assert.deepEqual(validatePlan({ ...plan, segments }, longerClips, timelines).segments, segments);
+  assert.throws(() => validatePlan({ ...plan, segments: segments.slice(0, 2) }, longerClips, timelines));
+  const singleSource = [{ startSec: 1, endSec: 6 }, { startSec: 9, endSec: 14 }, { startSec: 14, endSec: 19 }]
+    .map(range => ({ ...plan.segments[0], ...range }));
+  assert.throws(() => validatePlan({ ...plan, segments: singleSource }, longerClips, timelines), /2 different clips/);
+});

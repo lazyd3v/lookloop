@@ -25,7 +25,8 @@ async function main() {
   const { plan, layout } = await planEdit({ intent: "Minimal, clean outfit reveal", clips, visuals });
   const duration = plan.segments.reduce((sum, { startSec, endSec }) => sum + endSec - startSec, 0);
   assert(duration >= 15 - 1e-6 && duration <= 30 + 1e-6);
-  assert.equal(new Set(plan.segments.map((segment) => segment.clipId)).size, 3);
+  assert(new Set(plan.segments.map((segment) => segment.clipId)).size >= 2);
+  assert(plan.segments.length >= 3);
   assert.equal(new Set(layout).size, 5);
   console.log(`Eve returned a valid ${duration.toFixed(1)} second plan across ${plan.segments.length} cuts.`);
 }

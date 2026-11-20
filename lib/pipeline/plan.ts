@@ -2,6 +2,7 @@ import { z } from "zod";
 import { overlaps, type TimeWindow } from "./timeline";
 
 export const MIN_REEL_SECONDS = 15;
+export const MIN_REEL_SOURCE_CLIPS = 2;
 export const MAX_REEL_SECONDS = 30;
 export const MAX_SOURCE_SECONDS = 120;
 
@@ -48,8 +49,8 @@ export function validatePlan(input: unknown, clips: ClipMetadata[], constraints?
     seen.set(clip.id, [...(seen.get(clip.id) ?? []), segment]);
     duration += segment.endSec - segment.startSec;
   }
-  if (seen.size < 3 || duration + 1e-6 < MIN_REEL_SECONDS || duration - 1e-6 > MAX_REEL_SECONDS) {
-    throw new Error("The reel needs 15–30 seconds from at least three different clips.");
+  if (seen.size < MIN_REEL_SOURCE_CLIPS || duration + 1e-6 < MIN_REEL_SECONDS || duration - 1e-6 > MAX_REEL_SECONDS) {
+    throw new Error(`The reel needs 15–30 seconds from at least ${MIN_REEL_SOURCE_CLIPS} different clips.`);
   }
   return plan;
 }
