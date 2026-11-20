@@ -1,10 +1,12 @@
 import { Buffer } from 'node:buffer';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { MediaSetupError, produceReel } from '@/lib/pipeline/media';
 import { analyzeVisuals } from '@/lib/pipeline/vision';
 import { validatePlan, type SourceClip } from '@/lib/pipeline/plan';
-import { planEdit } from '@/lib/agent/editor';
-import { objectSize, readObject, writeObject } from './storage';
-import { MAX_CLIP_BYTES } from './media-paths';
+import { InsufficientUsableFootageError, planEdit } from '@/lib/agent/editor';
+import { objectSize, readObject, streamObject, writeObject } from './storage';
+import { MAX_CLIP_BYTES, MAX_TOTAL_CLIP_BYTES } from './media-paths';
 
 export type JobState = {
   status: 'queued' | 'processing' | 'completed' | 'failed';
@@ -26,9 +28,12 @@ export async function setState(id: string, data: JobState, overwrite = true) {
 }
 
 async function load(clip: SourceClip) {
-  const data = await readObject(clip.pathname);
-  if (!data || data.length > MAX_CLIP_BYTES) throw new Error('Clip is missing or exceeds 100 MB.');
-  return Buffer.from(data);
+  const data = await streamObject(clip.pathname);
+  if (!data || !data.length || data.length > MAX_CLIP_BYTES) {
+    await data?.stream.cancel();
+    throw new Error('Clip is missing or exceeds 1 GB.');
+  }
+  return Readable.fromWeb(data.stream as NodeReadableStream<Uint8Array>);
 }
 
 export async function runJob(id: string, clips: SourceClip[], createdAt: number) {
@@ -36,19 +41,19 @@ export async function runJob(id: string, clips: SourceClip[], createdAt: number)
     setState(id, { status, progress, message, result, createdAt });
   let stage = 'media';
   try {
-    await mark('processing', 10, 'Starting the video processor…');
+    await mark('processing', 10, 'Preparing video and audio for analysis…');
     const sizes = await Promise.all(clips.map(async (clip) => {
       const size = await objectSize(clip.pathname);
       if (!size || size > MAX_CLIP_BYTES) throw new Error('Invalid clip size.');
       return size;
     }));
-    if (sizes.reduce((a, b) => a + b, 0) > 350_000_000) throw new Error('Combined input exceeds 350 MB.');
+    if (sizes.reduce((a, b) => a + b, 0) > MAX_TOTAL_CLIP_BYTES) throw new Error('Combined input exceeds 1 GB.');
     const local = process.env.VERCEL !== '1' && process.env.LOOKLOOP_LOCAL_FFMPEG === '1';
     const synthetic = local && process.env.LOOKLOOP_SYNTHETIC === '1';
     const mode = local ? 'local' : 'sandbox';
     let layout: Awaited<ReturnType<typeof planEdit>>['layout'] | undefined;
     const { plan, video: bytes } = await produceReel(clips, load, async (prepared) => {
-      const metadata = prepared.map(({ samples: _samples, ...clip }) => clip);
+      const metadata = prepared.map(({ analysisVideo: _analysisVideo, ...clip }) => clip);
       await mark('processing', 35, 'Analyzing the footage…');
       stage = 'analysis';
       let planned;
@@ -95,6 +100,6 @@ export async function runJob(id: string, clips: SourceClip[], createdAt: number)
       plan: 'Eve could not create a valid edit from these clips. Try a different set.',
       render: 'The reel could not be rendered. Try shorter or smaller clips.',
     };
-    await mark('failed', 100, errors[stage] ?? 'Generation failed.');
+    await mark('failed', 100, error instanceof InsufficientUsableFootageError ? error.message : errors[stage] ?? 'Generation failed.');
   }
 }

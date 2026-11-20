@@ -1,10 +1,14 @@
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { MAX_CLIP_BYTES } from "../server/media-paths";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
-  checkClips, MAX_SOURCE_BYTES, MAX_SOURCE_SECONDS, validatePlan,
+  checkClips, MAX_SOURCE_SECONDS, validatePlan,
   type ClipMetadata, type ReelPlan, type SourceClip,
 } from "./plan";
 
@@ -20,22 +24,82 @@ const APT_LIMITS = [
   "-o", "Acquire::ForceIPv4=true",
 ];
 
+
 type MediaVM = {
   run: (program: string, args: string[]) => Promise<string>;
   read: (file: string) => Promise<Buffer>;
   write: (file: string, data: Buffer) => Promise<void>;
+  writeSource: (file: string, source: ClipStream) => Promise<void>;
   stop: () => Promise<void>;
 };
-type LoadSource = (source: SourceClip) => Promise<Buffer>;
+type ClipStream = AsyncIterable<Uint8Array>;
+type LoadSource = (source: SourceClip) => Promise<ClipStream>;
 type Mode = "sandbox" | "local";
-export type Sample = { second: number; image: Buffer };
-export type PreparedClip = ClipMetadata & { samples: Sample[] };
+export type PreparedClip = ClipMetadata & { analysisVideo: Buffer };
 
 export class MediaSetupError extends Error {
   constructor(cause: unknown) {
     super("The video processor could not initialize.", { cause });
     this.name = "MediaSetupError";
   }
+}
+
+// Sandbox file uploads accept byte arrays only. Use fixed chunks, not a full source
+// in memory, and let the control plane carry bytes without giving the VM Blob access.
+const PART_BYTES = 16 * 1024 * 1024;
+const UPLOAD_CONCURRENCY = 4;
+
+async function* validatedSource(source: ClipStream) {
+  let total = 0;
+  for await (const chunk of source) {
+    total += chunk.byteLength;
+    if (total > MAX_CLIP_BYTES) throw new Error("The source clip exceeds 1 GB.");
+    if (chunk.byteLength) yield chunk;
+  }
+  if (total === 0) throw new Error("The source clip is empty.");
+}
+
+async function* splitSource(source: ClipStream) {
+  let part = Buffer.allocUnsafe(PART_BYTES);
+  let used = 0;
+  for await (const chunk of validatedSource(source)) {
+    for (let offset = 0; offset < chunk.length;) {
+      const count = Math.min(PART_BYTES - used, chunk.length - offset);
+      part.set(chunk.subarray(offset, offset + count), used);
+      offset += count;
+      used += count;
+      if (used === PART_BYTES) {
+        yield part;
+        part = Buffer.allocUnsafe(PART_BYTES);
+        used = 0;
+      }
+    }
+  }
+  if (used) yield part.subarray(0, used);
+}
+
+export async function stageSourceParts(file: string, source: ClipStream, writePart: (path: string, content: Buffer) => Promise<void>) {
+  const parts: string[] = [];
+  const batch: Promise<void>[] = [];
+  // Each promise is handled immediately even if input reading fails before
+  // its batch is awaited. Never stop the VM while writes are in flight.
+  let failed = false;
+  let cause: unknown;
+  try {
+    for await (const content of splitSource(source)) {
+      const path = `${file}.part-${parts.length}`;
+      parts.push(path);
+      batch.push(writePart(path, content).catch(error => { failed = true; cause = error; }));
+      if (batch.length === UPLOAD_CONCURRENCY) {
+        await Promise.all(batch.splice(0));
+        if (failed) throw cause;
+      }
+    }
+  } finally {
+    await Promise.all(batch);
+  }
+  if (failed) throw cause;
+  return parts;
 }
 
 async function createMediaVM(mode: Mode): Promise<MediaVM> {
@@ -48,6 +112,9 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
       },
       read: (file) => readFile(join(dir, file)),
       write: (file, data) => writeFile(join(dir, file), data),
+      async writeSource(file, source) {
+        await pipeline(Readable.from(validatedSource(source)), createWriteStream(join(dir, file), { flags: "wx" }));
+      },
       stop: () => rm(dir, { force: true, recursive: true }),
     };
   }
@@ -127,6 +194,13 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
     async write(file, data) {
       await sandbox.writeFiles([{ path: file, content: data }]);
     },
+    async writeSource(file, source) {
+      const parts = await stageSourceParts(file, source, (path, content) =>
+        sandbox.writeFiles([{ path, content }], { signal: AbortSignal.timeout(45_000) }));
+      // The names are fixed by LookLoop, not source filenames. Positional args
+      // (no interpolation) keep assembly safe even if the name rules change.
+      await run("sh", ["-ec", 'out="$1"; shift; cat -- "$@" > "$out"; rm -- "$@"', "assemble", file, ...parts], false, 30_000);
+    },
     async stop() { await sandbox.stop(); },
   };
 }
@@ -142,13 +216,10 @@ const parseNumber = (n: unknown) => {
 async function stageClips(vm: MediaVM, clips: SourceClip[], load: LoadSource): Promise<ClipMetadata[]> {
   const output: ClipMetadata[] = [];
   for (const [i, clip] of clips.entries()) {
-    const buffer = await load(clip);
-    if (!buffer.length || buffer.length > MAX_SOURCE_BYTES) {
-      throw new Error("Each clip must be at most 100 MB.");
-    }
     const path = inputName(i);
+    // Transfer and decode errors are distinct in logs.
+    await vm.writeSource(path, await load(clip));
     try {
-      await vm.write(path, buffer);
       const probe = JSON.parse(await vm.run("ffprobe", [
         "-v", "error", ...inputFlags, "-select_streams", "v:0",
         "-show_entries", "stream=width,height,duration:format=duration", "-of", "json", path,
@@ -167,21 +238,23 @@ async function stageClips(vm: MediaVM, clips: SourceClip[], load: LoadSource): P
 }
 
 async function sampleStage(vm: MediaVM, metadata: ClipMetadata[]): Promise<PreparedClip[]> {
-  return Promise.all(metadata.map(async (clip, i) => {
-    const samples: Sample[] = [];
-    for (const fraction of [0.12, 0.46, 0.8]) {
-      const second = Number((clip.durationSec * fraction).toFixed(3));
-      const out = `frame-${i}-${samples.length}.jpg`;
-      // Bound thumbnail work and delegate orientation to ffmpeg metadata autorotation.
-      await vm.run("ffmpeg", [
-        ...ffFlags, "-ss", second.toFixed(3), "-threads", "2", ...inputFlags, "-i", inputName(i),
-        "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=360:480:force_original_aspect_ratio=decrease:force_divisible_by=2",
-        "-filter_threads", "1", "-q:v", "4", "-threads", "1", out,
-      ]);
-      samples.push({ second, image: await vm.read(out) });
-    }
-    return { ...clip, samples };
-  }));
+  // One compact, continuous proxy at a time. Keep the source timeline and audio
+  // while bounding outbound upload size (~3.7 MB at the 120 s clip limit).
+  const prepared: PreparedClip[] = [];
+  for (const [i, clip] of metadata.entries()) {
+    const out = `analysis-${i}.mp4`;
+    await vm.run("ffmpeg", [
+      ...ffFlags, "-threads", "2", ...inputFlags, "-i", inputName(i),
+      "-t", clip.durationSec.toFixed(3), "-map", "0:v:0", "-map", "0:a:0?",
+      "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-filter_threads", "1",
+      "-vf", "fps=8,scale=360:480:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads", "2",
+      "-b:v", "200k", "-maxrate", "200k", "-bufsize", "200k", "-c:a", "aac", "-b:a", "32k",
+      "-ac", "1", "-ar", "24000", "-movflags", "+faststart", out,
+    ]);
+    prepared.push({ ...clip, analysisVideo: await vm.read(out) });
+  }
+  return prepared;
 }
 
 async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan): Promise<Buffer> {

@@ -19,6 +19,8 @@ async function main() {
   }));
   const visuals = clips.map(({ id: clipId, durationSec, width, height }, i) => ({
     clipId, durationSec, width, height, ...observations[i],
+    usableWindows: [{startSec: 0, endSec: durationSec}], avoidWindows: [],
+    audio: {kind: "silent" as const, summary: ""},
   }));
   const { plan, layout } = await planEdit({ intent: "Minimal, clean outfit reveal", clips, visuals });
   const duration = plan.segments.reduce((sum, { startSec, endSec }) => sum + endSec - startSec, 0);

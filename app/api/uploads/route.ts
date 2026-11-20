@@ -2,12 +2,28 @@ import { handleUpload } from '@vercel/blob/client';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authorized, validOrigin } from '@/lib/server/access';
-import { MAX_CLIP_BYTES, VIDEO_TYPES, validClipPath, videoExtension } from '@/lib/server/media-paths';
-import { usesBlob, writeObject } from '@/lib/server/storage';
+import { MAX_CLIP_BYTES, VIDEO_TYPES, validClipPath, validJobId, videoExtension } from '@/lib/server/media-paths';
+import { storedObjectSize, usesBlob, writeLocalUpload } from '@/lib/server/storage';
 
-export function GET(req: NextRequest) {
+export async function GET(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: 'Sign in first.' }, { status: 401 });
-  return NextResponse.json({ direct: usesBlob() }, { headers: { 'Cache-Control': 'no-store' } });
+  const direct = usesBlob();
+  const pathname = req.nextUrl.searchParams.get('pathname');
+  const options = { headers: { 'Cache-Control': 'private, no-store' } };
+  if (pathname === null) return NextResponse.json({ direct }, options);
+  const size = Number(req.nextUrl.searchParams.get('size'));
+  if (!validClipPath(pathname) || !Number.isSafeInteger(size) || size < 1 || size > MAX_CLIP_BYTES) {
+    return NextResponse.json({ error: 'Invalid clip handle or size.' }, { status: 400 });
+  }
+  try {
+    const actual = await storedObjectSize(pathname);
+    if (actual !== null && actual !== size) {
+      return NextResponse.json({ error: 'The saved clip does not match this file. Remove it and add it again.' }, { status: 409 });
+    }
+    return NextResponse.json({ direct, uploaded: actual === size }, options);
+  } catch {
+    return NextResponse.json({ error: 'Could not check saved clips. Try again.' }, { status: 503 });
+  }
 }
 export async function POST(req: NextRequest) {
   if (usesBlob()) {
@@ -27,24 +43,16 @@ export async function POST(req: NextRequest) {
   if (!authorized(req) || !validOrigin(req)) return NextResponse.json({ error: 'Sign in first.' }, { status: 401 });
   if (process.env.VERCEL === '1') return NextResponse.json({ error: 'Private Blob storage is not configured.' }, { status: 503 });
   const ext = videoExtension(req.nextUrl.searchParams.get('name') || '');
-  if (!ext || Number(req.headers.get('content-length')) > MAX_CLIP_BYTES || !req.body) {
-    return NextResponse.json({ error: 'Upload MP4 or MOV, up to 100 MB.' }, { status: 400 });
+  const id = req.nextUrl.searchParams.get('id');
+  if (!ext || (id !== null && !validJobId(id)) || !req.body) {
+    return NextResponse.json({ error: 'Upload an MP4 or MOV with a valid clip ID.' }, { status: 400 });
   }
-  const reader = req.body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > MAX_CLIP_BYTES) {
-      await reader.cancel();
-      return NextResponse.json({ error: 'Upload exceeds 100 MB.' }, { status: 413 });
-    }
-    chunks.push(Buffer.from(value));
+  if (Number(req.headers.get('content-length')) > MAX_CLIP_BYTES) {
+    return NextResponse.json({ error: 'Upload exceeds 1 GB.' }, { status: 413 });
   }
-  if (!total) return NextResponse.json({ error: 'Empty clip.' }, { status: 400 });
-  const pathname = `clips/${randomUUID()}.${ext}`;
-  await writeObject(pathname, Buffer.concat(chunks), 'application/octet-stream');
+  const pathname = `clips/${id ?? randomUUID()}.${ext}`;
+  const written = await writeLocalUpload(pathname, req.body, MAX_CLIP_BYTES);
+  if (written === 'empty') return NextResponse.json({ error: 'Empty clip.' }, { status: 400 });
+  if (written === 'too-large') return NextResponse.json({ error: 'Upload exceeds 1 GB.' }, { status: 413 });
   return NextResponse.json({ pathname });
 }

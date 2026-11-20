@@ -1,6 +1,7 @@
-import { get, head, put } from '@vercel/blob';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { BlobNotFoundError, get, head, put } from '@vercel/blob';
+import { link, mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 export const usesBlob = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 const root = process.env.LOOKLOOP_LOCAL_DATA || join(process.cwd(), '.lookloop-data');
@@ -53,4 +54,42 @@ export async function streamObject(path: string, range?: string) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
+}
+
+export async function storedObjectSize(path: string): Promise<number | null> {
+  try { return await objectSize(path); }
+  catch (error) {
+    if (error instanceof BlobNotFoundError || (error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// The temporary filename is not a valid clip handle; commit only a complete file.
+export async function writeLocalUpload(path: string, body: ReadableStream<Uint8Array>, maxBytes: number) {
+  localOnly();
+  const file = localPath(path);
+  const temp = file + '.' + randomUUID() + '.partial';
+  await mkdir(dirname(temp), { recursive: true });
+  const handle = await open(/*turbopackIgnore: true*/ temp, 'wx');
+  const reader = body.getReader();
+  let total = 0;
+  try {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > maxBytes) { await reader.cancel(); return 'too-large'; }
+        await handle.writeFile(value);
+      }
+    } finally {
+      try { await handle.close(); } finally { reader.releaseLock(); }
+    }
+    if (total === 0) return 'empty';
+    try { await link(temp, file); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await storedObjectSize(path) !== total) throw error;
+    }
+    return 'uploaded';
+  } finally { await unlink(temp).catch(() => {}); }
 }

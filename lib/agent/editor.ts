@@ -1,7 +1,7 @@
 import { getVercelOidcToken } from "@vercel/oidc";
 import { Client } from "eve/client";
 import { z } from "zod";
-import { checkClips, reelPlanSchema, validatePlan, type ClipMetadata, type ReelPlan } from "../pipeline/plan";
+import { checkClips, reelPlanSchema, validatePlan, type ClipMetadata, type ReelPlan, type ClipCutConstraints } from "../pipeline/plan";
 import type { ClipAnalysis } from "../pipeline/vision";
 import { reelLayoutSchema } from "../reel-catalog";
 
@@ -9,6 +9,15 @@ const outputSchema = z.object({ plan: reelPlanSchema, layout: reelLayoutSchema }
 type EditorOutput = z.infer<typeof outputSchema>;
 export type ReelLayout = EditorOutput["layout"];
 export type EditorInput = { intent?: string; clips: ClipMetadata[]; visuals: ClipAnalysis[] };
+
+export class InsufficientUsableFootageError extends Error {
+  constructor(clips: number, seconds: number) {
+    super(clips < 3
+      ? `Only ${clips} clips had usable footage after excluding shaky sections. Add steadier clips so there are at least 3.`
+      : `Only ${Math.floor(seconds * 10) / 10} seconds of usable footage remained. Add longer, steadier clips to reach 15 seconds.`);
+    this.name = "InsufficientUsableFootageError";
+  }
+}
 
 type EditorOptions = { baseUrl?: string; signal?: AbortSignal; operationId?: string };
 
@@ -35,10 +44,10 @@ async function makeClient(options: EditorOptions) {
   });
 }
 
-function parseEdit(data: unknown, clips: ClipMetadata[]): { plan: ReelPlan; layout: ReelLayout } {
+function parseEdit(data: unknown, clips: ClipMetadata[], limits: ClipCutConstraints[]): { plan: ReelPlan; layout: ReelLayout } {
   const output = outputSchema.parse(data);
   if (new Set(output.layout).size !== 5) throw new Error("Layout must contain each of its five allowed keys exactly once.");
-  return { plan: validatePlan(output.plan, clips), layout: output.layout };
+  return { plan: validatePlan(output.plan, clips, limits), layout: output.layout };
 }
 
 export async function planEdit(input: EditorInput, options: EditorOptions = {}): Promise<{ plan: ReelPlan; layout: ReelLayout }> {
@@ -46,9 +55,15 @@ export async function planEdit(input: EditorInput, options: EditorOptions = {}):
   const byClip = new Map(input.visuals.map((entry) => [entry.clipId, entry]));
   if (input.clips.some(({ id }) => !byClip.has(id))) throw new Error("Visual analysis is missing a clip.");
   const data = input.clips.map(({ id, durationSec, width, height }) => {
-    const { shotType, description, moments } = byClip.get(id)!;
-    return { clipId: id, durationSec, width, height, shotType, description, moments };
+    const { shotType, description, moments, usableWindows, avoidWindows, audio } = byClip.get(id)!;
+    return { clipId: id, durationSec, width, height, shotType, description, moments, usableWindows, avoidWindows, audio };
   });
+  const usableSourceClips = data.filter(clip => clip.usableWindows.length > 0);
+  const usableSeconds = usableSourceClips.reduce((total, clip) =>
+    total + clip.usableWindows.reduce((seconds, w) => seconds + w.endSec - w.startSec, 0), 0);
+  if (usableSourceClips.length < 3 || usableSeconds < 15 - 1e-6) {
+    throw new InsufficientUsableFootageError(usableSourceClips.length, usableSeconds);
+  }
   const message = `Edit the following footage into one Reel. This JSON contains only the studio brief and observed source properties:\n${JSON.stringify({ brief: input.intent?.slice(0, 700) ?? "", clips: data })}`;
   const client = await makeClient(options);
   const timeout = AbortSignal.timeout(90_000);
@@ -61,7 +76,7 @@ export async function planEdit(input: EditorInput, options: EditorOptions = {}):
     const first = await delivery.result({ signal });
     if (first.status !== "completed" || !first.data) throw new Error("The editing agent did not return a usable plan.");
     try {
-      return parseEdit(first.data, input.clips);
+      return parseEdit(first.data, input.clips, data);
     } catch (error) {
       const detail = error instanceof z.ZodError ? "The object did not satisfy the output schema." :
         error instanceof Error ? error.message : "The cuts did not pass validation.";
@@ -71,7 +86,7 @@ export async function planEdit(input: EditorInput, options: EditorOptions = {}):
       );
       const repaired = await retry.result({ signal });
       if (repaired.status !== "completed" || !repaired.data) throw new Error("The editing agent could not repair the plan.");
-      return parseEdit(repaired.data, input.clips);
+      return parseEdit(repaired.data, input.clips, data);
     }
   } finally {
     // No media is sent to Eve. Retire the short-lived session so only the

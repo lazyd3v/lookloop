@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { overlaps, type TimeWindow } from "./timeline";
 
 export const MIN_REEL_SECONDS = 15;
 export const MAX_REEL_SECONDS = 30;
-export const MAX_SOURCE_BYTES = 100_000_000;
 export const MAX_SOURCE_SECONDS = 120;
 
 export type SourceClip = {id: string; name: string; pathname: string};
@@ -22,15 +22,25 @@ export const reelPlanSchema = z.object({
 });
 export type ReelPlan = z.infer<typeof reelPlanSchema>;
 
-export function validatePlan(input: unknown, clips: ClipMetadata[]): ReelPlan {
+export type ClipCutConstraints = { clipId: string; usableWindows: TimeWindow[]; avoidWindows: TimeWindow[] };
+
+export function validatePlan(input: unknown, clips: ClipMetadata[], constraints?: ClipCutConstraints[]): ReelPlan {
   const plan = reelPlanSchema.parse(input);
   const lookup = new Map(clips.map(c => [c.id, c]));
+  const cutConstraints = constraints && new Map(constraints.map(clip => [clip.clipId, clip]));
   let duration = 0;
   const seen = new Map<string, { startSec: number; endSec: number }[]>();
   for (const segment of plan.segments) {
     const clip = lookup.get(segment.clipId);
     if (!clip || segment.endSec > clip.durationSec || segment.endSec - segment.startSec < 0.5) {
       throw new Error("The edit has a missing clip or an out-of-bounds time range.");
+    }
+    if (cutConstraints) {
+      const bounds = cutConstraints.get(clip.id);
+      if (!bounds || bounds.avoidWindows.some(window => overlaps(segment, window)) ||
+          !bounds.usableWindows.some(window => window.startSec <= segment.startSec && segment.endSec <= window.endSec)) {
+        throw new Error(`Cut ${segment.startSec}–${segment.endSec}s of ${segment.clipId} must stay entirely inside one usable window and not overlap any avoid interval.`);
+      }
     }
     if (seen.get(clip.id)?.some(s => s.startSec < segment.endSec && s.endSec > segment.startSec)) {
       throw new Error("The edit repeats overlapping footage.");
