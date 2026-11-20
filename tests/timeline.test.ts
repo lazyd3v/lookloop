@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validatePlan, type ReelPlan } from "../lib/pipeline/plan";
-import { mapClipAnalysis } from "../lib/pipeline/vision";
+import { mapClipAnalysis, recoverClipObservation } from "../lib/pipeline/vision";
 
 const clips = ["a", "b", "c"].map(id => ({
   id, name: id, pathname: "", durationSec: 8, width: 1080, height: 1920,
@@ -39,4 +39,17 @@ test("rejects a cut crossing a bad interval or lacking explicit usable coverage"
     ...timelines.slice(1)];
   assert.throws(() => validatePlan(plan, clips, unverified), /usable window/);
   assert.throws(() => validatePlan(plan, clips, timelines.slice(1)), /usable window/);
+});
+
+test("recovers transport formatting without weakening rejected ranges", () => {
+  const raw = {
+    description: "x".repeat(400), shotType: "unknown",
+    usableWindows: [{ startSec: "0", endSec: "12" }],
+    avoidWindows: [{ startSec: "3.5", endSec: "5", kind: "camera-movement" }],
+  };
+  const observation = recoverClipObservation(JSON.stringify(raw));
+  assert.equal(observation.description.length, 240);
+  assert.equal(observation.audio.kind, "uncertain");
+  assert.deepEqual(observation.avoidWindows.map(({startSec,endSec,kind}) => ({startSec,endSec,kind})), [{startSec:3.5,endSec:5,kind:"other"}]);
+  assert.throws(() => recoverClipObservation(JSON.stringify({...raw, avoidWindows:[{startSec:"unreadable",endSec:5}]})));
 });

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { get, put } from "@vercel/blob";
-import { generateText, Output } from "ai";
+import { generateText, NoObjectGeneratedError, Output } from "ai";
 import { z } from "zod";
 import type { PreparedClip } from "./media";
 import { cleanWindows, normalizeWindow, timeWindowSchema } from "./timeline";
@@ -40,6 +40,50 @@ export type ClipAnalysis = ClipObservation & {
   width: number;
   height: number;
 };
+
+// Some providers return valid JSON but ignore cosmetic schema limits. Reuse
+// that same response rather than spending on another inference. Be strict
+// about timing: never invent or silently drop a malformed avoid interval.
+export function recoverClipObservation(text: string): ClipObservation {
+  const raw = z.object({
+    description: z.unknown().optional(), shotType: z.unknown().optional(),
+    moments: z.array(z.unknown()).optional(),
+    usableWindows: z.array(z.unknown()).max(96),
+    avoidWindows: z.array(z.unknown()).max(96),
+    audio: z.object({ kind: z.unknown().optional(), summary: z.unknown().optional() }).optional(),
+  }).parse(JSON.parse(text));
+  const shortText = (value: unknown, max: number, fallback: string) =>
+    (typeof value === "string" ? value.trim().slice(0, max) : "") || fallback;
+  const numeric = z.union([z.number(), z.string().trim().regex(/^-?\d+(?:\.\d+)?$/).transform(Number)]).pipe(z.number());
+  const range = z.object({ startSec: numeric, endSec: numeric });
+  const rejectRange = range.extend({ kind: z.unknown().optional(), reason: z.unknown().optional() });
+  const rejected = raw.avoidWindows.map(value => {
+    const item = rejectRange.parse(value);
+    const kind = clipVisionSchema.shape.avoidWindows.element.shape.kind.safeParse(item.kind);
+    return { ...item, kind: kind.success ? kind.data : "other" as const, reason: shortText(item.reason,100,"Marked unsuitable.") };
+  });
+  // Preserve safety even with too many ranges: replace them with a single
+  // enclosing interval, which may remove extra footage but cannot add bad cuts.
+  const avoidWindows = rejected.length <= 16 ? rejected : [{
+    startSec: Math.min(...rejected.map(w => w.startSec)),
+    endSec: Math.max(...rejected.map(w => w.endSec)),
+    kind: "other" as const, reason: "Multiple unsuitable moments.",
+  }];
+  const moment = z.object({ second: numeric, note: z.unknown().optional() });
+  const shot = clipVisionSchema.shape.shotType.safeParse(raw.shotType);
+  const audio = clipVisionSchema.shape.audio.shape.kind.safeParse(raw.audio?.kind);
+  return clipVisionSchema.parse({
+    description: shortText(raw.description,240,"Source video."),
+    shotType: shot.success ? shot.data : "other",
+    moments: (raw.moments ?? []).slice(0,6).flatMap(value => {
+      const item = moment.safeParse(value);
+      return item.success ? [{ second: item.data.second, note: shortText(item.data.note,120,"Notable frame.") }] : [];
+    }),
+    usableWindows: raw.usableWindows.slice(0,14).map(value => range.parse(value)),
+    avoidWindows,
+    audio: { kind: audio.success ? audio.data : "uncertain", summary: shortText(raw.audio?.summary,120,"") },
+  });
+}
 
 const cached = new Map<string, { expires: number; output: ClipObservation }>();
 const cacheRecordSchema = z.object({ expires: z.number(), output: clipVisionSchema });
@@ -121,7 +165,9 @@ async function analyzeClip(clip: PreparedClip, signal: AbortSignal): Promise<Cli
   }
   signal.throwIfAborted();
 
-  const { output } = await generateText({
+  let output: ClipObservation;
+  try {
+    ({ output } = await generateText({
     model,
     maxRetries: 0,
     maxOutputTokens: 2700,
@@ -141,7 +187,15 @@ async function analyzeClip(clip: PreparedClip, signal: AbortSignal): Promise<Cli
       { type: "text", text: `Log this ${clip.durationSec.toFixed(3)}-second clip for a short fashion edit.` },
     ] }],
     output: Output.object({ name: "fashion_video_timeline", schema: clipVisionSchema }),
-  });
+    }));
+  } catch (err) {
+    if (!NoObjectGeneratedError.isInstance(err) || !err.text || err.text.length > 50_000) throw err;
+    try { output = recoverClipObservation(err.text); }
+    catch (cause) {
+      if (cause instanceof z.ZodError) console.warn("LookLoop analysis shape", cause.issues.map(issue => issue.path.join(".")).slice(0, 10).join(", "));
+      throw err;
+    }
+  }
 
   const result = mapClipAnalysis(output, clip);
   remember(key, output);
