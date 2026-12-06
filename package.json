@@ -19,6 +19,8 @@
     "node": "24.x"
   },
   "dependencies": {
+    "@ai-sdk/otel": "1.0.177",
+    "@opentelemetry/api": "1.9.1",
     "@ui-sdk/core": "0.1.0-beta.24",
     "@ui-sdk/react": "0.1.0-beta.24",
     "@vercel/blob": "2.9.0",

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { OpenTelemetry } from "@ai-sdk/otel";
 import { get, put } from "@vercel/blob";
 import { generateText, NoObjectGeneratedError, Output } from "ai";
 import { z } from "zod";
@@ -32,6 +33,18 @@ const sampleFps = 3;
 // Per inference call. Proxy encoding of long 4K sources happens between calls
 // and is bounded by the job's function duration, not this limit.
 const MODEL_CALL_TIMEOUT_MS = 180_000;
+
+/**
+ * Traces each model call as a span under the active tool call. Passed per call
+ * rather than registered globally: eve traces its own model calls, and a global
+ * integration would record those twice.
+ */
+const analysisTelemetry = new OpenTelemetry({
+  agentSpanName: ({ functionId, modelId }) => `${functionId} ${modelId}`,
+  runtimeContext: true,
+});
+/** Where a model call sits in the footage, for its trace span. Numbers only. */
+type WindowPosition = { clip: number; part: number; startSec: number };
 
 const cached = new Map<string, { expires: number; output: ClipObservation }>();
 const cacheRecordSchema = z.object({ expires: z.number(), output: clipVisionSchema });
@@ -78,7 +91,11 @@ function remember(key: string, output: ClipObservation, expires = Date.now() + C
 
 type WindowResult = { analysis: ClipAnalysis; cache: "memory" | "blob" | "none" };
 
-async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, signal: AbortSignal): Promise<WindowResult> {
+async function analyzeWindow(
+  clip: ClipMetadata & { analysisVideo: Buffer },
+  position: WindowPosition,
+  signal: AbortSignal,
+): Promise<WindowResult> {
   if (!clip.analysisVideo.length || clip.analysisVideo.length > MAX_PROXY_BYTES) {
     throw new Error("The compressed video proxy exceeds the analysis input limit.");
   }
@@ -111,6 +128,14 @@ async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, sig
       model,
       maxRetries: 0,
       maxOutputTokens: 4000,
+      runtimeContext: { ...position, durationSec: clip.durationSec, proxyBytes: clip.analysisVideo.length },
+      telemetry: {
+        integrations: analysisTelemetry,
+        functionId: "footage_analysis",
+        // The input is the video proxy itself, which would land in the span as megabytes of base64.
+        recordInputs: false,
+        includeRuntimeContext: { clip: true, part: true, startSec: true, durationSec: true, proxyBytes: true },
+      },
       abortSignal: AbortSignal.any([signal, AbortSignal.timeout(MODEL_CALL_TIMEOUT_MS)]),
       providerOptions: {
         gateway: { zeroDataRetention: true },
@@ -179,7 +204,8 @@ export async function analyzeVisuals(clips: PreparedClip[], signal?: AbortSignal
         for await (const { startSec, durationSec, video } of analysisParts()) {
           combined.throwIfAborted();
           const callStart = performance.now();
-          const { analysis, cache } = await analyzeWindow({ ...clip, durationSec, analysisVideo: video }, combined);
+          const position = { clip: i + 1, part: parts.length + 1, startSec };
+          const { analysis, cache } = await analyzeWindow({ ...clip, durationSec, analysisVideo: video }, position, combined);
           log("analysis-call", performance.now() - callStart, { clip: i + 1, part: parts.length + 1, proxyBytes: video.length, cache });
           parts.push({ startSec, analysis });
           combined.throwIfAborted();

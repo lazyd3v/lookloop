@@ -84,6 +84,14 @@ Rules that matter here:
 - **Every VM command has a time limit** (`COMMAND_TIMEOUT_MS`), in both the local and sandbox VMs.
 - **Timing logs** (`LookLoop timing …`) carry durations and counts only: no filenames, URLs or content.
 
+## Tracing
+
+- Traces go to Vercel Agent Runs. `agent/instrumentation/otel.ts` records conversation content in every environment.
+- Spans started while a tool runs nest under its `execute_tool` span. Every `stageLogger` stage becomes a span (`lookloop.pipeline`), so new pipeline stages are traced by logging them.
+- Keep `@opentelemetry/api` pinned to the version eve bundles (see `npm ls @opentelemetry/api`). If it is newer, it rejects eve's global tracer provider and every span silently becomes a no-op. Keep `@ai-sdk/otel` on the version that matches `ai`.
+- Model calls made inside tools pass their own `telemetry.integrations`. Do not call `registerTelemetry`: eve already traces its own model calls, so a global integration records them twice.
+- Never record media bytes in a span. Calls that send video set `recordInputs: false`.
+
 ## Git
 
 - CI (`.github/workflows/ci.yml`) runs `npm run check` on every push and pull request.

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { type Attributes, trace } from "@opentelemetry/api";
 
 /** Numbers or short fixed labels only: never file names, URLs or user content. */
 export type StageDetail = Record<string, number | string | boolean>;
@@ -11,14 +12,31 @@ const seconds = (ms: number) => (ms / 1000).toFixed(2);
 const formatValue = (value: number | string | boolean) =>
   typeof value === "number" && !Number.isInteger(value) ? value.toFixed(2) : String(value);
 
+const tracer = trace.getTracer("lookloop.pipeline");
+
+/**
+ * Records a finished stage as a span under whatever span is active when it is
+ * logged: in the agent, the tool call's `execute_tool` span. The span is
+ * created after the fact, so it carries the stage's real start and end times
+ * without the pipeline having to thread span objects through its calls.
+ */
+function recordStageSpan(operation: string, id: string, stage: string, tookMs: number, detail: StageDetail | undefined) {
+  const end = Date.now();
+  const attributes: Attributes = { "lookloop.operation": operation, "lookloop.operation.id": id };
+  for (const [key, value] of Object.entries(detail ?? {})) attributes[`lookloop.${key}`] = value;
+  tracer.startSpan(`${operation} ${stage}`, { startTime: end - tookMs, attributes }).end(end);
+}
+
 /**
  * One line per stage, for comparing runs in production logs:
  * `LookLoop timing op=analyze:1a2b3c4d stage=clip-staged took=12.34s at=20.10s clip=1 bytes=…`
+ * Each stage is also recorded as a trace span (see `recordStageSpan`).
  */
 export function stageLogger(operation: "analyze" | "render", write: (line: string) => void = console.log): StageLog {
   const id = randomUUID().slice(0, 8);
   const start = performance.now();
   return (stage, tookMs, detail) => {
+    recordStageSpan(operation, id, stage, tookMs, detail);
     const extra = detail
       ? Object.entries(detail)
           .map(([key, value]) => ` ${key}=${formatValue(value)}`)
