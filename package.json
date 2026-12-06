@@ -7,8 +7,13 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:media": "node --import tsx --test tests/media.test.ts tests/large-media.test.ts tests/timeline.test.ts tests/direct-download.test.ts tests/render-reuse.test.ts",
-    "test:ui": "node --import tsx --test tests/clip-draft.test.ts tests/tool-progress.test.ts"
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "lint:fix": "biome check --write .",
+    "knip": "knip",
+    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
+    "check": "npm run typecheck && biome ci . && knip && npm test",
+    "prepare": "lefthook install"
   },
   "engines": {
     "node": "24.x"
@@ -30,10 +35,13 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "just-bash": "^3.6.2",
+    "knip": "6.52.0",
+    "lefthook": "2.3.1",
     "tsx": "^4.20.6",
     "typescript": "^5.9.0"
   }
