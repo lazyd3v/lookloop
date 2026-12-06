@@ -5,7 +5,7 @@ A private studio for editing vertical videos by chatting with an AI editor. Sign
 ## How it works
 
 - **Layout.** The preview panel is on the left: a player, the selected render's shot list, and a bin of renders and source clips. The chat is on the right. Each project is one conversation, and the browser remembers the current project.
-- **Agent: [eve](https://eve.dev).** The agent lives in `agent/`: `agent.ts` (`openai/gpt-6-luna` through AI Gateway, high reasoning effort with detailed reasoning summaries, no built-in shell or file tools), `instructions.md`, and `instructions/project.ts`, which adds the project's clips, saved analysis and recent renders from storage before each model call. It has two tools in `agent/tools/` (logic in `lib/studio/tools.ts`):
+- **Agent: [eve](https://eve.dev).** The agent lives in `agent/`: `agent.ts` (`openai/gpt-6-luna` through AI Gateway, high reasoning effort with detailed reasoning summaries, no built-in shell or file tools), `instructions.md`, and `instructions/project.ts`, which adds the project's clips, saved analysis and recent renders from storage before each model call. It has four tools in `agent/tools/` (logic in `lib/studio/analyze.ts`, `lib/studio/render.ts` and `lib/music/`; the FFmpeg and Gemini steps they call are in `lib/pipeline/`):
   - `analyze_footage` loads the clips into an FFmpeg sandbox, makes small proxies, and has Gemini log shot types, moments, usable and avoid windows, and audio.
   - `render_edit` validates a cut plan against that analysis and renders a 720×1280 H.264 MP4 from the original files, cutting up to four shots at once.
   - `find_music` searches Epidemic Sound (today's "Now Trending" and "Viral Reels" collections plus catalog matches). It's free and downloads nothing.
