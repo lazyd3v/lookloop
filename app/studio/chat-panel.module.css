@@ -32,6 +32,47 @@
   padding: 16px;
   overscroll-behavior: contain;
 }
+.chatEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 24px 8px;
+}
+.emptyMark {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.chatEmpty h2 {
+  font-size: 18px;
+  margin: 14px 0 6px;
+  letter-spacing: -0.01em;
+}
+.chatEmpty p {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+.suggestions {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+.suggestions button {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: var(--ink);
+}
+.suggestions button:hover {
+  background: var(--soft);
+}
+
 .messages {
   display: flex;
   flex-direction: column;
@@ -105,9 +146,6 @@
 .reasoningToggle[data-open] .chevron {
   transform: rotate(90deg);
 }
-.reasoningText:empty {
-  display: none;
-}
 .reasoningText {
   composes: inReasoning from "./markdown.module.css";
   margin-top: 6px;
@@ -115,6 +153,9 @@
   border-left: 2px solid var(--line);
   color: var(--muted);
   font-size: 13px;
+}
+.reasoningText:empty {
+  display: none;
 }
 .reasoningText strong {
   color: var(--ink);
@@ -155,10 +196,6 @@
 .taskBody small {
   color: var(--faint);
   font-size: 12px;
-}
-.taskError .taskBody small {
-  color: var(--danger);
-  opacity: 0.85;
 }
 .bar {
   display: flex;
@@ -235,47 +272,6 @@
 .chatError {
   color: var(--danger);
   margin: 0;
-}
-
-.chatEmpty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 24px 8px;
-}
-.emptyMark {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.chatEmpty h2 {
-  font-size: 18px;
-  margin: 14px 0 6px;
-  letter-spacing: -0.01em;
-}
-.chatEmpty p {
-  margin: 0 0 18px;
-  color: var(--muted);
-}
-.suggestions {
-  display: grid;
-  gap: 6px;
-  width: 100%;
-}
-.suggestions button {
-  text-align: left;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 9px 12px;
-  color: var(--ink);
-}
-.suggestions button:hover {
-  background: var(--soft);
 }
 
 .composer {
@@ -361,14 +357,16 @@
 .pendingClip small {
   font-size: 11.5px;
 }
+/* Failed states: after every base `small` rule above (noDescendingSpecificity). */
+.taskError .taskBody small {
+  color: var(--danger);
+  opacity: 0.85;
+}
 .pendingClip.failed small {
   color: var(--danger);
 }
 .pendingClip .bar {
   margin-top: 3px;
-}
-.dropOverlay:not([data-dragging]) {
-  display: none;
 }
 .dropOverlay {
   position: absolute;
@@ -383,6 +381,9 @@
   color: var(--accent);
   font-weight: 600;
   pointer-events: none;
+}
+.dropOverlay:not([data-dragging]) {
+  display: none;
 }
 
 @media (max-width: 860px) {

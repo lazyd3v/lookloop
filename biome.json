@@ -44,10 +44,14 @@
     "rules": {
       "preset": "recommended",
       "nursery": {
-        "noFloatingPromises": "error"
+        "noFloatingPromises": "error",
+        "useConsistentFontWeightNotation": "error"
       },
       "style": {
-        "noDescendingSpecificity": "off"
+        "noDescendingSpecificity": "error"
+      },
+      "suspicious": {
+        "noDuplicateSelectors": "error"
       }
     }
   },

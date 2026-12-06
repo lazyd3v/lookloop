@@ -1,4 +1,16 @@
 /* Soundtrack picker (offer_music) and other questions from the editor */
+/* The answered state: one line naming the pick. */
+.musicSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.musicSummary strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+
 .musicPicker {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -6,15 +18,6 @@
   display: grid;
   gap: 10px;
   background: var(--panel);
-}
-.musicPicker header strong {
-  display: block;
-  font-size: 14px;
-}
-.musicPicker header p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 13px;
 }
 .musicPicker ul {
   list-style: none;
@@ -88,6 +91,17 @@
   font-size: 12px;
   line-height: 1.35;
 }
+/* Header and footer follow the track rows: their selectors are more specific than
+   the rows' `strong`/`p`/`small` rules (noDescendingSpecificity). */
+.musicPicker header strong {
+  display: block;
+  font-size: 14px;
+}
+.musicPicker header p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
 .musicPicker footer {
   display: flex;
   align-items: center;
@@ -116,14 +130,4 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.musicSummary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-}
-.musicSummary strong {
-  color: var(--ink);
-  font-weight: 550;
 }
