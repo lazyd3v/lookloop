@@ -8,20 +8,17 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:media": "node --import tsx --test tests/media.test.ts tests/large-media.test.ts tests/timeline.test.ts",
-    "test:ui": "node --import tsx --test tests/clip-draft.test.ts tests/chat-stream.test.ts"
+    "test:ui": "node --import tsx --test tests/clip-draft.test.ts tests/tool-progress.test.ts"
   },
   "engines": {
     "node": "24.x"
   },
   "dependencies": {
-    "@ai-sdk/react": "4.0.196",
-    "@chat-adapter/state-memory": "4.45.0",
-    "@chat-adapter/state-redis": "4.45.0",
-    "@chat-adapter/web": "4.45.0",
     "@vercel/blob": "2.9.0",
+    "@vercel/oidc": "4.0.9",
     "@vercel/sandbox": "4.0.0",
     "ai": "7.0.177",
-    "chat": "4.45.0",
+    "eve": "1.9.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -33,6 +30,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "just-bash": "^3.6.2",
     "tsx": "^4.20.6",
     "typescript": "^5.9.0"
   }

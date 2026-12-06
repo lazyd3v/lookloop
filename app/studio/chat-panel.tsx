@@ -1,30 +1,47 @@
 "use client";
 
-import { useChat, type WebUIMessage } from "@chat-adapter/web/react";
-import type { UIMessage } from "ai";
+import type { EveMessage, EveMessagePart, EveToolPart } from "eve/react";
+import { useEveAgent } from "eve/react";
+import { activeTurn } from "eve/events";
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { MAX_CLIPS_PER_MESSAGE } from "@/lib/server/media-paths";
+import { PROJECT_HEADER } from "@/lib/studio/session";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
-import { MAX_CLIPS_PER_MESSAGE } from "@/lib/server/media-paths";
-import { formatBytes, rejectFile, uploadClip, type ClipRef } from "./upload";
+import { formatBytes, readJson, rejectFile, uploadClip, type ClipRef } from "./upload";
 
-type TaskData = { title: string; status: "pending" | "in_progress" | "complete" | "error"; details?: string; output?: string };
-export type StudioMessage = UIMessage<unknown, { task: TaskData; plan: { title: string }; clips: ClipRef[] }>;
 type Attachment = { key: string; file: File; status: "uploading" | "ready" | "failed"; percent: number | null; clip?: ClipRef; error?: string };
 
-const MAX_CLIPS = MAX_CLIPS_PER_MESSAGE;
 const SUGGESTIONS = [
   "Cut a 15-second trailer: kinetic titles, open on the strongest shot.",
   "Make a calm 20-second reel with longer takes and no text.",
   "What’s usable in this footage?",
 ];
 
-const storageKey = (projectId: string) => `lookloop-chat-${projectId}`;
-export function savedMessages(projectId: string): StudioMessage[] {
-  try {
-    const value = JSON.parse(localStorage.getItem(storageKey(projectId)) || "[]");
-    return Array.isArray(value) ? value : [];
-  } catch { return []; }
+/** Activity titles for the studio's tools; the tool's live label shows under it. */
+const TOOL_TITLES: Record<string, { running: string; done: string; failed: string }> = {
+  analyze_footage: { running: "Analyzing footage", done: "Analyzed footage", failed: "Footage analysis failed" },
+  render_edit: { running: "Rendering the edit", done: "Rendered the edit", failed: "Render failed" },
+};
+
+// The chat names attached clips in a final line, so the agent reads them and the UI can show chips.
+const ATTACHED = /\n*\[Attached \d+ clips?: (.+)\]$/;
+function attachmentLine(names: string[]) {
+  return `[Attached ${names.length} clip${names.length === 1 ? "" : "s"}: ${names.map(name => JSON.stringify(name)).join(", ")}]`;
+}
+function splitAttachments(text: string): { text: string; names: string[] } {
+  const match = ATTACHED.exec(text);
+  if (!match) return { text, names: [] };
+  let names: string[] = [];
+  try { names = JSON.parse(`[${match[1]}]`); } catch { /* Show the raw text instead. */ }
+  return names.length ? { text: text.slice(0, match.index), names } : { text, names: [] };
+}
+
+// The browser keeps only the eve session id per project; the conversation itself
+// lives on the server and replays on load.
+const sessionKey = (projectId: string) => `lookloop-eve-session-${projectId}`;
+function savedSessionId(projectId: string) {
+  try { return localStorage.getItem(sessionKey(projectId)) ?? undefined; } catch { return undefined; }
 }
 
 function Reasoning({ text, active }: { text: string; active: boolean }) {
@@ -38,76 +55,87 @@ function Reasoning({ text, active }: { text: string; active: boolean }) {
   </div>;
 }
 
-function Task({ data }: { data: TaskData }) {
-  const running = data.status === "pending" || data.status === "in_progress";
-  return <div className={`task task-${data.status}`} role="status">
-    <span className="task-icon">{running ? <span className="spinner" /> : <Icon name={data.status === "error" ? "alert" : "check"} size={15} />}</span>
+function Task({ part }: { part: EveToolPart }) {
+  const running = part.state === "streaming" || part.state === "requested" || part.state === "running" || part.state === "approval" || part.state === "blocked";
+  const failed = part.state === "failed" || part.state === "rejected" || part.state === "cancelled";
+  const titles = TOOL_TITLES[part.name];
+  const title = titles ? (running ? titles.running : failed ? titles.failed : titles.done) : part.label;
+  const detail = failed
+    ? part.state === "cancelled" ? "Stopped" : part.error?.message?.replace(/https?:\/\/\S+/gi, "[url]")
+    : part.label !== title ? part.label : undefined;
+  return <div className={`task task-${running ? "in_progress" : failed ? "error" : "complete"}`} role="status">
+    <span className="task-icon">{running ? <span className="spinner" /> : <Icon name={failed ? "alert" : "check"} size={15} />}</span>
     <div className="task-body">
-      <span className={running ? "shimmer" : undefined}>{data.title}</span>
-      {(data.details || data.output) && <small>{running ? data.details : data.output ?? data.details}</small>}
+      <span className={running ? "shimmer" : undefined}>{title}</span>
+      {detail && <small>{detail}</small>}
     </div>
   </div>;
 }
 
-function ClipChips({ clips }: { clips: ClipRef[] }) {
-  return <ul className="chips" aria-label="Attached clips">{clips.map(clip =>
-    <li key={clip.id} className="chip"><Icon name="film" size={15} /><span title={clip.name}>{clip.name}</span><small>{formatBytes(clip.size)}</small></li>)}
+function ClipChips({ names }: { names: string[] }) {
+  return <ul className="chips" aria-label="Attached clips">{names.map((name, index) =>
+    <li key={index} className="chip"><Icon name="film" size={15} /><span title={name}>{name}</span></li>)}
   </ul>;
 }
 
-function MessageView({ message, live }: { message: StudioMessage; live: boolean }) {
+function PartView({ part, live }: { part: EveMessagePart; live: boolean }) {
+  switch (part.type) {
+    case "reasoning": return <Reasoning text={part.text} active={live && part.state === "streaming"} />;
+    case "text": return part.text.trim() ? <Markdown text={part.text} /> : null;
+    case "tool": return part.hidden || part.kind === "control" ? null : <Task part={part} />;
+    case "interaction": return <p className="muted">The editor is waiting for an answer this chat can’t show yet. Send a new message to continue.</p>;
+    default: return null;
+  }
+}
+
+function MessageView({ message, live }: { message: EveMessage; live: boolean }) {
   if (message.role === "user") {
-    const text = message.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
-    const clips = message.parts.flatMap(part => part.type === "data-clips" ? part.data : []);
-    return <div className="msg msg-user">
-      {clips.length > 0 && <ClipChips clips={clips} />}
+    const raw = message.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+    const { text, names } = splitAttachments(raw);
+    return <div className={"msg msg-user" + (message.metadata?.status === "failed" ? " failed" : "")}>
+      {names.length > 0 && <ClipChips names={names} />}
       {text && <p>{text}</p>}
     </div>;
   }
-  const lastIndex = message.parts.length - 1;
   return <div className="msg msg-assistant">
-    {message.parts.map((part, index) => {
-      const key = ("id" in part && typeof part.id === "string" ? part.id : "") + index;
-      if (part.type === "reasoning") return <Reasoning key={key} text={part.text} active={live && index === lastIndex} />;
-      if (part.type === "data-task") return <Task key={key} data={part.data} />;
-      if (part.type === "text") return part.text.trim() ? <Markdown key={key} text={part.text} /> : null;
-      return null;
-    })}
+    {message.parts.map((part, index) =>
+      <PartView key={("id" in part && part.id) || ("callId" in part && part.callId) || index} part={part} live={live} />)}
   </div>;
 }
 
-/** What the agent is doing right now, for the status line under the conversation. */
-function currentActivity(messages: StudioMessage[], status: string) {
-  if (status === "submitted") return "Thinking";
-  if (status !== "streaming") return null;
+/** Whether the latest assistant output already shows what's happening. */
+function showsProgress(messages: readonly EveMessage[]) {
   const last = messages.at(-1);
-  if (!last || last.role !== "assistant") return "Thinking";
+  if (!last || last.role !== "assistant") return false;
   const tail = last.parts.at(-1);
-  if (tail?.type === "data-task" && (tail.data.status === "in_progress" || tail.data.status === "pending")) return null; // The task row shows it.
-  if (tail?.type === "reasoning") return null;
-  if (tail?.type === "text") return null;
-  return "Working";
+  if (!tail) return false;
+  if (tail.type === "tool") return tail.state !== "completed";
+  return (tail.type === "reasoning" || tail.type === "text") && tail.state === "streaming";
 }
 
 export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
   projectId: string;
-  title: string;
+  title?: string;
   onActivity: () => void;
   onNewProject: () => void;
 }) {
-  const [initial] = useState(() => savedMessages(projectId));
-  const { messages, sendMessage, status, stop, error, clearError } = useChat<StudioMessage>({
-    threadId: projectId,
-    messages: initial,
-    experimental_throttle: 50,
-    onData: (part) => {
-      if (part.type === "data-task" && (part.data as TaskData).status === "complete") onActivity();
+  const [savedSession] = useState(() => savedSessionId(projectId));
+  const agent = useEveAgent({
+    headers: { [PROJECT_HEADER]: projectId },
+    ...(savedSession ? { initialSession: { sessionId: savedSession, streamIndex: 0 }, resume: true } : {}),
+    onSessionChange: session => {
+      if (!session) return;
+      try { localStorage.setItem(sessionKey(projectId), session.sessionId); } catch { /* Storage blocked. */ }
     },
-    onFinish: () => onActivity(),
+    onEvent: event => {
+      // Refresh the preview when a render or analysis lands.
+      if (event.type === "call.settled" || event.type === "turn.settled") onActivity();
+    },
   });
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [notice, setNotice] = useState("");
+  const [sending, setSending] = useState(false);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -115,34 +143,32 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
   const pinned = useRef(true);
   const uploads = useRef(new Map<string, AbortController>());
 
-  const busy = status === "submitted" || status === "streaming";
+  const { messages } = agent;
+  const resuming = agent.status === "resuming";
+  const working = activeTurn(agent.view) !== undefined || agent.status === "busy";
+  const busy = working || sending;
   const uploading = attachments.some(a => a.status === "uploading");
   const ready = attachments.filter(a => a.status === "ready" && a.clip);
-  const canSend = !busy && !uploading && (input.trim().length > 0 || ready.length > 0);
-  const activity = currentActivity(messages, status);
-
-  // Keep a copy in this browser so a reload restores the conversation.
-  useEffect(() => {
-    if (busy) return;
-    try { localStorage.setItem(storageKey(projectId), JSON.stringify(messages.slice(-200))); } catch { /* Storage full or blocked. */ }
-  }, [messages, busy, projectId]);
+  const canSend = !busy && !resuming && !uploading && (input.trim().length > 0 || ready.length > 0);
+  const firstPrompt = messages.find(m => m.role === "user")?.parts.flatMap(p => p.type === "text" ? [splitAttachments(p.text).text] : []).join(" ").trim();
+  const heading = title ?? (firstPrompt ? firstPrompt.slice(0, 80) : "New edit");
 
   useEffect(() => {
     const el = scroller.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [messages, status]);
+  }, [messages, busy]);
 
   useEffect(() => () => { for (const controller of uploads.current.values()) controller.abort(); }, []);
 
   function addFiles(files: File[]) {
     const problems: string[] = [];
-    const room = MAX_CLIPS - attachments.filter(a => a.status !== "failed").length;
+    const room = MAX_CLIPS_PER_MESSAGE - attachments.filter(a => a.status !== "failed").length;
     const accepted = files.filter(file => {
       const problem = rejectFile(file);
       if (problem) problems.push(problem);
       return !problem;
     });
-    if (accepted.length > room) problems.push(`Attach up to ${MAX_CLIPS} clips per message.`);
+    if (accepted.length > room) problems.push(`Attach up to ${MAX_CLIPS_PER_MESSAGE} clips per message.`);
     setNotice(problems[0] ?? "");
     for (const file of accepted.slice(0, Math.max(0, room))) {
       const key = crypto.randomUUID();
@@ -167,16 +193,38 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
     if (!canSend) return;
     const text = input.trim();
     const clips = ready.map(a => a.clip!);
-    const parts: StudioMessage["parts"] = [];
-    if (text) parts.push({ type: "text", text });
-    if (clips.length) parts.push({ type: "data-clips", data: clips });
-    setInput("");
-    setAttachments([]);
+    setSending(true);
     setNotice("");
-    clearError();
     pinned.current = true;
-    await sendMessage({ parts });
-    textarea.current?.focus();
+    try {
+      let names: string[] = [];
+      let problems: string[] = [];
+      if (clips.length) {
+        // Attach first, so the agent's tools see the clips when the turn starts.
+        const result = await readJson(await fetch(`/api/projects/${projectId}/clips`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ clips }),
+        })) as { added: { name: string }[]; problems: string[] };
+        names = result.added.map(clip => clip.name);
+        problems = result.problems;
+        onActivity();
+      }
+      const message = [
+        text || (names.length ? "Here are my clips." : ""),
+        problems.length ? `[Note: ${problems.join(" ")}]` : "",
+        names.length ? attachmentLine(names) : "",
+      ].filter(Boolean).join("\n\n");
+      if (!message) return;
+      setInput("");
+      setAttachments([]);
+      await agent.send(message);
+      textarea.current?.focus();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Couldn’t send that. Try again.");
+    } finally {
+      setSending(false);
+    }
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -197,12 +245,17 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
     event.target.value = "";
   }
 
+  const lastIndex = messages.length - 1;
+  const errorText = agent.error
+    ? /401|unauthori/i.test(agent.error.message) ? "Your session expired. Reload the page and unlock the studio." : "The editor couldn’t finish that. Check your connection and send again."
+    : null;
+
   return <section className={"chat" + (dragging ? " dragging" : "")} aria-label="Chat with the editor"
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
     onDrop={onDrop}>
     <header className="chat-head">
-      <h1 title={title}>{title}</h1>
+      <h1 title={heading}>{heading}</h1>
       <button type="button" className="icon-button" onClick={onNewProject} title="New project" aria-label="New project"><Icon name="plus" /></button>
     </header>
 
@@ -210,7 +263,7 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
       const el = event.currentTarget;
       pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     }}>
-      {messages.length === 0 ? <div className="chat-empty">
+      {messages.length === 0 && !resuming ? <div className="chat-empty">
         <span className="empty-mark"><Icon name="spark" size={20} /></span>
         <h2>What are we making?</h2>
         <p>Attach your clips and describe the edit. I’ll watch the footage, pick the moments, and render a vertical cut you can preview on the left.</p>
@@ -219,9 +272,10 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
         </div>
       </div> : <div className="messages" aria-live="polite">
         {messages.map((message, index) =>
-          <MessageView key={message.id} message={message} live={busy && index === messages.length - 1} />)}
-        {activity && <div className="activity shimmer">{activity}</div>}
-        {error && <p className="chat-error" role="alert">{error.message.includes("401") ? "Your session expired. Reload the page and unlock the studio." : "The editor couldn’t reply. Check your connection and send again."}</p>}
+          <MessageView key={message.id} message={message} live={working && index === lastIndex} />)}
+        {resuming && <div className="activity shimmer">Loading the conversation</div>}
+        {busy && !resuming && !showsProgress(messages) && <div className="activity shimmer">Thinking</div>}
+        {errorText && <p className="chat-error" role="alert">{errorText}</p>}
       </div>}
     </div>
 
@@ -242,14 +296,12 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
       <div className="composer-bar">
         <input ref={fileInput} type="file" accept=".mp4,.mov,video/mp4,video/quicktime" multiple hidden onChange={picked} />
         <button type="button" className="icon-button" onClick={() => fileInput.current?.click()} aria-label="Attach clips" title="Attach MP4 or MOV clips"><Icon name="attach" /></button>
-        <span className="composer-hint">{uploading ? "Uploading clips…" : busy ? "Working…" : "MP4 or MOV · up to 6 clips"}</span>
-        {busy
-          ? <button type="button" className="send-button" onClick={() => void stop()} aria-label="Stop"><Icon name="stop" /></button>
+        <span className="composer-hint">{uploading ? "Uploading clips…" : busy ? "Working…" : "MP4 or MOV clips"}</span>
+        {working
+          ? <button type="button" className="send-button" onClick={() => void agent.cancel()} aria-label="Stop"><Icon name="stop" /></button>
           : <button type="submit" className="send-button" disabled={!canSend} aria-label="Send"><Icon name="send" /></button>}
       </div>
     </form>
     {dragging && <div className="drop-overlay" aria-hidden="true"><Icon name="attach" size={22} /> Drop clips to attach</div>}
   </section>;
 }
-
-export type { WebUIMessage };

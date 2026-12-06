@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PublicProject } from "@/lib/studio/project";
 import { validJobId } from "@/lib/server/media-paths";
-import { ChatPanel, savedMessages } from "./chat-panel";
+import { ChatPanel } from "./chat-panel";
 import { PreviewPanel, type Selection } from "./preview-panel";
 import { readJson } from "./upload";
 
@@ -15,14 +15,6 @@ function initialProjectId() {
     if (saved && validJobId(saved)) return saved;
   } catch { /* Storage blocked: the project lasts for this page only. */ }
   return crypto.randomUUID();
-}
-
-function projectTitle(projectId: string, project: PublicProject | null) {
-  const latest = project?.renders.at(-1)?.title;
-  if (latest) return latest;
-  const first = savedMessages(projectId).find(m => m.role === "user")
-    ?.parts.flatMap(part => part.type === "text" ? [part.text] : []).join(" ");
-  return first ? first.slice(0, 80) : "New edit";
 }
 
 export function Studio() {
@@ -78,7 +70,7 @@ export function Studio() {
 
   return <div className="studio">
     <PreviewPanel project={project} selection={selection} onSelect={setSelection} freshRenderId={freshRenderId} />
-    <ChatPanel key={projectId} projectId={projectId} title={projectTitle(projectId, project)}
+    <ChatPanel key={projectId} projectId={projectId} title={project?.renders.at(-1)?.title}
       onActivity={() => void refresh()} onNewProject={newProject} />
   </div>;
 }

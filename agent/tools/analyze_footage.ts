@@ -1,0 +1,19 @@
+import { defineTool } from "eve/tools";
+import { analyzeDescription, analyzeFootage, analyzeInput, progressLabel } from "../../lib/studio/tools";
+import { projectIdOf } from "../../lib/studio/session";
+
+export default defineTool({
+  description: analyzeDescription,
+  inputSchema: analyzeInput,
+  label: {
+    start: () => "Analyzing footage",
+    delta: (_input, partial) => progressLabel(partial) ?? "",
+    complete: (_input, output) => {
+      const fresh = (output as { analyzedNow?: unknown[] }).analyzedNow?.length ?? 0;
+      return fresh ? `Analyzed ${fresh} clip${fresh === 1 ? "" : "s"}` : "Footage already analyzed";
+    },
+  },
+  async *execute(input, ctx) {
+    yield* analyzeFootage(projectIdOf(ctx.session.auth), input, ctx.abortSignal);
+  },
+});

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
-import { tool } from "ai";
 import { z } from "zod";
 import { analyzeSources, renderReel, type MediaMode } from "../pipeline/media";
 import { validatePlan, type ClipMetadata, type SourceClip } from "../pipeline/plan";
@@ -87,7 +86,7 @@ const segmentInput = z.object({
   reason: z.string().min(1).max(180).describe("Why this shot is here, in a few words."),
 });
 
-const renderInput = z.object({
+export const renderInput = z.object({
   title: z.string().min(1).max(64).describe("Short title for this cut."),
   summary: z.string().min(1).max(320).describe("One or two sentences on what the edit does."),
   segments: z.array(segmentInput).min(1).max(20).describe("Shots in playback order."),
@@ -95,99 +94,91 @@ const renderInput = z.object({
   decisions: z.array(z.string().min(1).max(180)).max(5).optional().describe("Optional key editing decisions."),
 });
 
-export function createStudioTools(projectId: string) {
-  return {
-    analyze_footage: tool({
-      description:
-        "Watch the project's attached source clips (video and audio) and log, per clip: shot type, description, notable moments, " +
-        "usable windows, windows to avoid (shake, fumbles…) and audio. Run this before planning any cut, and again after new clips are attached. " +
-        "Clips analyzed earlier are skipped unless `reanalyze` is true. Takes a minute or more, longer for long footage.",
-      inputSchema: z.object({
-        clipIds: z.array(z.string()).optional().describe("Only these clips. Defaults to every clip not analyzed yet."),
-        reanalyze: z.boolean().optional().describe("Analyze again even if a result exists."),
-      }),
-      async *execute({ clipIds, reanalyze }, { abortSignal }) {
-        const project = await requireProject(projectId);
-        const wanted = project.clips.filter(clip =>
-          (clipIds ? clipIds.includes(clip.id) : true) && (reanalyze || !project.analysis[clip.id]));
-        const unknown = (clipIds ?? []).filter(id => !project.clips.some(clip => clip.id === id));
-        if (unknown.length) throw new Error(`Unknown clipIds: ${unknown.join(", ")}. Use the ids from the project state.`);
-        if (wanted.length) {
-          const { mode, synthetic } = mediaMode();
-          const model = resolveAnalysisModel();
-          const analyses = yield* withProgress(async report => {
-            return analyzeSources(wanted, loadSource, async prepared => {
-              if (synthetic) return prepared.map(syntheticAnalysis);
-              report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
-              return analyzeVisuals(prepared, abortSignal);
-            }, mode, report);
-          });
-          const fresh = await requireProject(projectId);
-          for (const analysis of analyses) {
-            const clip = fresh.clips.find(c => c.id === analysis.clipId);
-            if (clip) fresh.analysis[clip.id] = { ...analysis, name: clip.name, model: synthetic ? "synthetic" : model };
-          }
-          await saveProject(fresh);
-          project.analysis = fresh.analysis;
-        }
-        yield {
-          status: "done" as const,
-          analyzedNow: wanted.map(clip => clip.id),
-          clips: project.clips.filter(clip => project.analysis[clip.id])
-            .map(clip => describeForModel(clip, project.analysis[clip.id])),
-          notAnalyzed: project.clips.filter(clip => !project.analysis[clip.id]).map(clip => clip.id),
-        };
-      },
-    }),
+export const analyzeInput = z.object({
+  clipIds: z.array(z.string()).optional().describe("Only these clips. Defaults to every clip not analyzed yet."),
+  reanalyze: z.boolean().optional().describe("Analyze again even if a result exists."),
+});
 
-    render_edit: tool({
-      description:
-        `Cut and render a vertical 9:16 (720×1280) MP4 from analyzed clips and show it in the user's preview panel. ` +
-        `Every shot must sit entirely inside one usable window ` +
-        `of its clip, must not overlap an avoid window, and must not reuse overlapping footage from the same clip. ` +
-        `The render is silent (source audio is not kept). Takes a minute or more. If it fails validation, fix the plan and call it again.`,
-      inputSchema: renderInput,
-      async *execute(input, { abortSignal }) {
-        const project = await requireProject(projectId);
-        const metadata: ClipMetadata[] = [];
-        for (const clip of project.clips) {
-          const analysis = project.analysis[clip.id];
-          if (analysis) metadata.push({ id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: analysis.durationSec, width: analysis.width, height: analysis.height });
-        }
-        const missing = input.segments.filter(s => !project.analysis[s.clipId]).map(s => s.clipId);
-        if (missing.length) throw new Error(`Analyze these clips with analyze_footage first: ${[...new Set(missing)].join(", ")}.`);
-        const constraints = Object.values(project.analysis).map(a => ({ clipId: a.clipId, usableWindows: a.usableWindows, avoidWindows: a.avoidWindows }));
-        const plan = validatePlan({ ...input, caption: input.caption ?? "", decisions: input.decisions ?? [] }, metadata, constraints);
-        const used = metadata.filter(clip => plan.segments.some(s => s.clipId === clip.id));
-        const { mode } = mediaMode();
-        const renderId = randomUUID();
-        const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
-        yield* withProgress(async report => {
-          abortSignal?.throwIfAborted();
-          const bytes = await renderReel(used, plan, loadSource, mode, report);
-          report("Saving the render");
-          await writeObject(reelPath(renderId), bytes, "video/mp4");
-        });
-        const fresh = await requireProject(projectId);
-        fresh.renders.push({
-          id: renderId, title: plan.title, summary: plan.summary, caption: plan.caption,
-          decisions: plan.decisions, segments: plan.segments, durationSec, createdAt: Date.now(),
-        });
-        await saveProject(fresh);
-        yield {
-          status: "done" as const,
-          renderId, durationSec, shots: plan.segments.length,
-          note: "The render is now playing in the user's preview panel.",
-        };
-      },
-    }),
+export const analyzeDescription =
+  "Watch the project's attached source clips (video and audio) and log, per clip: shot type, description, notable moments, " +
+  "usable windows, windows to avoid (shake, fumbles…) and audio. Run this before planning any cut, and again after new clips are attached. " +
+  "Clips analyzed earlier are skipped unless `reanalyze` is true. Takes a minute or more, longer for long footage.";
+
+export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }: z.infer<typeof analyzeInput>, abortSignal?: AbortSignal) {
+  const project = await requireProject(projectId);
+  const wanted = project.clips.filter(clip =>
+    (clipIds ? clipIds.includes(clip.id) : true) && (reanalyze || !project.analysis[clip.id]));
+  const unknown = (clipIds ?? []).filter(id => !project.clips.some(clip => clip.id === id));
+  if (unknown.length) throw new Error(`Unknown clipIds: ${unknown.join(", ")}. Use the ids from the project state.`);
+  if (wanted.length) {
+    const { mode, synthetic } = mediaMode();
+    const model = resolveAnalysisModel();
+    const analyses = yield* withProgress(async report => {
+      return analyzeSources(wanted, loadSource, async prepared => {
+        if (synthetic) return prepared.map(syntheticAnalysis);
+        report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
+        return analyzeVisuals(prepared, abortSignal);
+      }, mode, report);
+    });
+    const fresh = await requireProject(projectId);
+    for (const analysis of analyses) {
+      const clip = fresh.clips.find(c => c.id === analysis.clipId);
+      if (clip) fresh.analysis[clip.id] = { ...analysis, name: clip.name, model: synthetic ? "synthetic" : model };
+    }
+    await saveProject(fresh);
+    project.analysis = fresh.analysis;
+  }
+  yield {
+    status: "done" as const,
+    analyzedNow: wanted.map(clip => clip.id),
+    clips: project.clips.filter(clip => project.analysis[clip.id])
+      .map(clip => describeForModel(clip, project.analysis[clip.id])),
+    notAnalyzed: project.clips.filter(clip => !project.analysis[clip.id]).map(clip => clip.id),
   };
 }
 
-export type StudioTools = ReturnType<typeof createStudioTools>;
+export const renderDescription =
+  `Cut and render a vertical 9:16 (720×1280) MP4 from analyzed clips and show it in the user's preview panel. ` +
+  `Every shot must sit entirely inside one usable window ` +
+  `of its clip, must not overlap an avoid window, and must not reuse overlapping footage from the same clip. ` +
+  `The render is silent (source audio is not kept). Takes a minute or more. If it fails validation, fix the plan and call it again.`;
 
-/** Human-readable activity titles for the chat, by tool name. */
-export const toolTitles: Record<string, { running: string; done: string; failed: string }> = {
-  analyze_footage: { running: "Analyzing footage", done: "Analyzed footage", failed: "Footage analysis failed" },
-  render_edit: { running: "Rendering the edit", done: "Rendered the edit", failed: "Render failed" },
-};
+export async function* renderEdit(projectId: string, input: z.infer<typeof renderInput>, abortSignal?: AbortSignal) {
+  const project = await requireProject(projectId);
+  const metadata: ClipMetadata[] = [];
+  for (const clip of project.clips) {
+    const analysis = project.analysis[clip.id];
+    if (analysis) metadata.push({ id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: analysis.durationSec, width: analysis.width, height: analysis.height });
+  }
+  const missing = input.segments.filter(s => !project.analysis[s.clipId]).map(s => s.clipId);
+  if (missing.length) throw new Error(`Analyze these clips with analyze_footage first: ${[...new Set(missing)].join(", ")}.`);
+  const constraints = Object.values(project.analysis).map(a => ({ clipId: a.clipId, usableWindows: a.usableWindows, avoidWindows: a.avoidWindows }));
+  const plan = validatePlan({ ...input, caption: input.caption ?? "", decisions: input.decisions ?? [] }, metadata, constraints);
+  const used = metadata.filter(clip => plan.segments.some(s => s.clipId === clip.id));
+  const { mode } = mediaMode();
+  const renderId = randomUUID();
+  const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
+  yield* withProgress(async report => {
+    abortSignal?.throwIfAborted();
+    const bytes = await renderReel(used, plan, loadSource, mode, report);
+    report("Saving the render");
+    await writeObject(reelPath(renderId), bytes, "video/mp4");
+  });
+  const fresh = await requireProject(projectId);
+  fresh.renders.push({
+    id: renderId, title: plan.title, summary: plan.summary, caption: plan.caption,
+    decisions: plan.decisions, segments: plan.segments, durationSec, createdAt: Date.now(),
+  });
+  await saveProject(fresh);
+  yield {
+    status: "done" as const,
+    renderId, durationSec, shots: plan.segments.length,
+    note: "The render is now playing in the user's preview panel.",
+  };
+}
+
+/** Activity text shown in the chat for a tool's progress snapshot or result. */
+export function progressLabel(output: unknown): string | undefined {
+  const value = output as { status?: string; step?: unknown } | null;
+  return value?.status === "running" && typeof value.step === "string" ? value.step : undefined;
+}
