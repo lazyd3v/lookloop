@@ -13,7 +13,7 @@
     "knip": "knip",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && biome ci --error-on-warnings . && knip && npm test",
-    "prepare": "lefthook install"
+    "prepare": "[ -n \"$VERCEL\" ] || lefthook install"
   },
   "engines": {
     "node": "24.x"
