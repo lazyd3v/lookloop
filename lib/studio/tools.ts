@@ -82,7 +82,6 @@ const segmentInput = z.object({
   clipId: z.string().describe("A clipId returned by analyze_footage."),
   startSec: z.number().min(0).describe("In point in source seconds."),
   endSec: z.number().positive().describe("Out point in source seconds; after startSec."),
-  overlay: z.string().max(36).describe("Short on-video text, or an empty string for none."),
   reason: z.string().min(1).max(180).describe("Why this shot is here, in a few words."),
 });
 
@@ -153,7 +152,11 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   const missing = input.segments.filter(s => !project.analysis[s.clipId]).map(s => s.clipId);
   if (missing.length) throw new Error(`Analyze these clips with analyze_footage first: ${[...new Set(missing)].join(", ")}.`);
   const constraints = Object.values(project.analysis).map(a => ({ clipId: a.clipId, usableWindows: a.usableWindows, avoidWindows: a.avoidWindows }));
-  const plan = validatePlan({ ...input, caption: input.caption ?? "", decisions: input.decisions ?? [] }, metadata, constraints);
+  // Renders carry no on-video text.
+  const plan = validatePlan({
+    ...input, segments: input.segments.map(segment => ({ ...segment, overlay: "" })),
+    caption: input.caption ?? "", decisions: input.decisions ?? [],
+  }, metadata, constraints);
   // Project clips carry their upload size, which lets the warm VM verify its staged copies.
   const used = project.clips.filter(clip => plan.segments.some(s => s.clipId === clip.id));
   const { mode } = mediaMode();

@@ -12,7 +12,7 @@ export function projectContext(project: Project | null) {
     })),
     renders: project.renders.slice(-5).map(render => ({
       renderId: render.id, title: render.title, durationSec: render.durationSec,
-      segments: render.segments.map(({ clipId, startSec, endSec, overlay }) => ({ clipId, startSec, endSec, overlay })),
+      segments: render.segments.map(({ clipId, startSec, endSec }) => ({ clipId, startSec, endSec })),
     })),
   };
   const analyses = project.clips.filter(clip => project.analysis[clip.id]).map(clip => {
