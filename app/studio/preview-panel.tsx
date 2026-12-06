@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@ui-sdk/react/button";
+import { Listbox, ListboxGroup, ListboxGroupLabel, ListboxItem } from "@ui-sdk/react/listbox";
 import { useState } from "react";
 import type { PublicProject } from "@/lib/studio/project";
 import { Icon } from "./icons";
@@ -8,6 +10,11 @@ import { formatBytes, formatSeconds } from "./upload";
 export type Selection = { kind: "render" | "clip"; id: string } | null;
 type Render = PublicProject["renders"][number];
 type Clip = PublicProject["clips"][number];
+
+function parseSelection(value: string): Selection {
+  const [kind, ...id] = value.split(":");
+  return { kind: kind === "render" ? "render" : "clip", id: id.join(":") };
+}
 
 function Player({ src, label, autoPlay }: { src: string; label: string; autoPlay: boolean }) {
   const [failed, setFailed] = useState(false);
@@ -23,7 +30,7 @@ function RenderDetails({ render, clips }: { render: Render; clips: Clip[] }) {
   return <div className="details">
     <div className="details-head">
       <div><h2>{render.title}</h2><p>{render.summary}</p></div>
-      <a className="button" href={render.downloadUrl} download="lookloop-reel.mp4"><Icon name="download" size={16} /> Download</a>
+      <Button className="button" render={<a href={render.downloadUrl} download="lookloop-reel.mp4" />}><Icon name="download" size={16} /> Download</Button>
     </div>
     <ol className="shots">{render.segments.map((segment, index) =>
       <li key={index}>
@@ -67,25 +74,25 @@ export function PreviewPanel({ project, selection, onSelect, freshRenderId }: {
       {clip.description && <p className="muted">{clip.description}</p>}
     </div></div></div>}
 
-    {!empty && <div className="bin">
-      {renders.length > 0 && <div className="bin-group">
-        <h3>Renders</h3>
-        <ul>{[...renders].reverse().map((item, index) =>
-          <li key={item.id}><button type="button" className={"bin-item" + (render?.id === item.id ? " selected" : "")} onClick={() => onSelect({ kind: "render", id: item.id })}>
+    {!empty && <Listbox className="bin" aria-label="Media" activation="manual"
+      value={selection ? `${selection.kind}:${selection.id}` : null}
+      onValueChange={value => { if (value) onSelect(parseSelection(value)); }}>
+      {renders.length > 0 && <ListboxGroup className="bin-group">
+        <ListboxGroupLabel className="bin-heading">Renders</ListboxGroupLabel>
+        {[...renders].reverse().map((item, index) =>
+          <ListboxItem key={item.id} value={`render:${item.id}`} className="bin-item">
             <span className="thumb portrait"><video src={item.videoUrl + "#t=0.5"} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} /></span>
             <span className="bin-label"><strong>{item.title}</strong><small>v{renders.length - index} · {item.durationSec.toFixed(1)} s</small></span>
-          </button></li>)}
-        </ul>
-      </div>}
-      {clips.length > 0 && <div className="bin-group">
-        <h3>Source clips</h3>
-        <ul>{clips.map(item =>
-          <li key={item.id}><button type="button" className={"bin-item" + (clip?.id === item.id ? " selected" : "")} onClick={() => onSelect({ kind: "clip", id: item.id })}>
+          </ListboxItem>)}
+      </ListboxGroup>}
+      {clips.length > 0 && <ListboxGroup className="bin-group">
+        <ListboxGroupLabel className="bin-heading">Source clips</ListboxGroupLabel>
+        {clips.map(item =>
+          <ListboxItem key={item.id} value={`clip:${item.id}`} className="bin-item">
             <span className="thumb"><video src={item.url + "#t=0.5"} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} /></span>
             <span className="bin-label"><strong title={item.name}>{item.name}</strong><small>{item.durationSec ? formatSeconds(item.durationSec) : formatBytes(item.size)}</small></span>
-          </button></li>)}
-        </ul>
-      </div>}
-    </div>}
+          </ListboxItem>)}
+      </ListboxGroup>}
+    </Listbox>}
   </section>;
 }

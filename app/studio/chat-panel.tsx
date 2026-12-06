@@ -3,7 +3,12 @@
 import type { EveMessage, EveMessagePart, EveToolPart } from "eve/react";
 import { useEveAgent } from "eve/react";
 import { activeTurn, openInteractions } from "eve/events";
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
+import { Progress, ProgressIndicator, ProgressTrack, ProgressValue } from "@ui-sdk/react/progress";
+import { Textarea } from "@ui-sdk/react/textarea";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MAX_CLIPS_PER_MESSAGE } from "@/lib/server/media-paths";
 import { parseProgress } from "@/lib/studio/progress-label";
 import type { MusicCandidate } from "@/lib/studio/project";
@@ -12,6 +17,9 @@ import { Icon } from "./icons";
 import { Markdown } from "./markdown";
 import { MusicPicker, QuestionCard, type Interaction } from "./music-picker";
 import { formatBytes, readJson, rejectFile, uploadClip, type ClipRef } from "./upload";
+
+const CLIP_TYPES = [".mp4", ".mov", "video/mp4", "video/quicktime"];
+const NO_FILES: File[] = [];
 
 type Attachment = { key: string; file: File; status: "uploading" | "ready" | "failed"; percent: number | null; clip?: ClipRef; error?: string };
 
@@ -51,13 +59,22 @@ function savedSessionId(projectId: string) {
 
 function Reasoning({ text, active }: { text: string; active: boolean }) {
   const [open, setOpen] = useState(false);
-  return <div className="reasoning">
-    <button type="button" className="reasoning-toggle" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+  const hasText = text.trim().length > 0;
+  return <Collapsible className="reasoning" open={open} onOpenChange={setOpen}>
+    <CollapsibleTrigger className="reasoning-toggle">
       <span className={active ? "shimmer" : undefined}>{active ? "Thinking" : "Thought process"}</span>
-      <span className={"chevron" + (open ? " open" : "")}><Icon name="chevron" size={14} /></span>
-    </button>
-    {(open || active) && text.trim() && <div className={"reasoning-text" + (active && !open ? " peek" : "")}><Markdown text={text} /></div>}
-  </div>;
+      <span className="chevron"><Icon name="chevron" size={14} /></span>
+    </CollapsibleTrigger>
+    {active && !open && hasText && <div className="reasoning-text peek" aria-hidden="true"><Markdown text={text} /></div>}
+    <CollapsiblePanel className="reasoning-text">{hasText && <Markdown text={text} />}</CollapsiblePanel>
+  </Collapsible>;
+}
+
+function Bar({ value, label, showValue }: { value: number | null; label: string; showValue?: boolean }) {
+  return <Progress className="bar" value={value} aria-label={label}>
+    <ProgressTrack className="bar-track"><ProgressIndicator className="bar-fill" /></ProgressTrack>
+    {showValue && <ProgressValue className="bar-value" />}
+  </Progress>;
 }
 
 function Task({ part }: { part: EveToolPart }) {
@@ -74,10 +91,7 @@ function Task({ part }: { part: EveToolPart }) {
     <div className="task-body">
       <span className={running ? "shimmer" : undefined}>{title}</span>
       {step && <small>{step}</small>}
-      {percent !== undefined && <span className="task-progress">
-        <progress max={100} value={percent} aria-label={`${title}: ${percent}% done`} />
-        <small>{percent}%</small>
-      </span>}
+      {percent !== undefined && <Bar value={percent} label={title} showValue />}
     </div>
   </div>;
 }
@@ -171,8 +185,6 @@ export function ChatPanel({ projectId, title, musicCandidates, onActivity, onNew
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [notice, setNotice] = useState("");
   const [sending, setSending] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -264,24 +276,6 @@ export function ChatPanel({ projectId, title, musicCandidates, onActivity, onNew
     }
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void submit();
-    }
-  }
-
-  function onDrop(event: DragEvent) {
-    event.preventDefault();
-    setDragging(false);
-    addFiles(Array.from(event.dataTransfer.files));
-  }
-
-  function picked(event: ChangeEvent<HTMLInputElement>) {
-    addFiles(Array.from(event.target.files ?? []));
-    event.target.value = "";
-  }
-
   const asking: Asking = {
     projectId,
     candidates: musicCandidates,
@@ -300,13 +294,13 @@ export function ChatPanel({ projectId, title, musicCandidates, onActivity, onNew
     ? /401|unauthori/i.test(agent.error.message) ? "Your session expired. Reload the page and unlock the studio." : "The editor couldn’t finish that. Check your connection and send again."
     : null;
 
-  return <section className={"chat" + (dragging ? " dragging" : "")} aria-label="Chat with the editor"
-    onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
-    onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
-    onDrop={onDrop}>
+  // The file input never keeps files: each pick, drop or paste becomes an upload.
+  return <FileInput multiple accept={CLIP_TYPES} value={NO_FILES} onValueChange={(_, details) => addFiles(details.added)}
+    onReject={rejected => setNotice(rejected[0] && rejectFile(rejected[0].file) || `Attach up to ${MAX_CLIPS_PER_MESSAGE} clips per message.`)}
+    render={<section />} className="chat" aria-label="Chat with the editor">
     <header className="chat-head">
       <h1 title={heading}>{heading}</h1>
-      <button type="button" className="icon-button" onClick={onNewProject} title="New project" aria-label="New project"><Icon name="plus" /></button>
+      <Button className="icon-button" onClick={onNewProject} title="New project" aria-label="New project"><Icon name="plus" /></Button>
     </header>
 
     <div className="chat-scroll" ref={scroller} onScroll={event => {
@@ -318,7 +312,7 @@ export function ChatPanel({ projectId, title, musicCandidates, onActivity, onNew
         <h2>What are we making?</h2>
         <p>Attach your clips and describe the edit. I’ll watch the footage, pick the moments, and render a vertical cut you can preview on the left.</p>
         <div className="suggestions">{SUGGESTIONS.map(text =>
-          <button type="button" key={text} onClick={() => { setInput(text); textarea.current?.focus(); }}>{text}</button>)}
+          <Button key={text} onClick={() => { setInput(text); textarea.current?.focus(); }}>{text}</Button>)}
         </div>
       </div> : <div className="messages" aria-live="polite">
         {messages.map((message, index) =>
@@ -335,23 +329,24 @@ export function ChatPanel({ projectId, title, musicCandidates, onActivity, onNew
           <Icon name="film" size={15} />
           <div><span title={a.file.name}>{a.file.name}</span>
             <small>{a.status === "uploading" ? (a.percent === null ? "Uploading…" : `Uploading ${Math.round(a.percent)}%`) : a.status === "failed" ? a.error : formatBytes(a.file.size)}</small>
-            {a.status === "uploading" && <progress max={100} value={a.percent ?? undefined} aria-label={`Uploading ${a.file.name}`} />}
+            {a.status === "uploading" && <Bar value={a.percent === null ? null : Math.round(a.percent)} label={`Uploading ${a.file.name}`} />}
           </div>
-          <button type="button" className="icon-button small" onClick={() => removeAttachment(a.key)} aria-label={`Remove ${a.file.name}`}><Icon name="close" size={14} /></button>
+          <Button className="icon-button small" onClick={() => removeAttachment(a.key)} aria-label={`Remove ${a.file.name}`}><Icon name="close" size={14} /></Button>
         </li>)}
       </ul>}
       {notice && <p className="composer-notice" role="status">{notice}</p>}
-      <textarea ref={textarea} rows={2} value={input} onChange={event => setInput(event.target.value)} onKeyDown={onKeyDown}
+      <Textarea ref={textarea} rows={2} autoResize value={input} onValueChange={setInput} submitShortcut="enter"
         placeholder={messages.length ? "Say what to change…" : "Describe the edit, then attach your clips…"} aria-label="Message" />
       <div className="composer-bar">
-        <input ref={fileInput} type="file" accept=".mp4,.mov,video/mp4,video/quicktime" multiple hidden onChange={picked} />
-        <button type="button" className="icon-button" onClick={() => fileInput.current?.click()} aria-label="Attach clips" title="Attach MP4 or MOV clips"><Icon name="attach" /></button>
+        <FileInputTrigger className="icon-button" aria-label="Attach clips" title="Attach MP4 or MOV clips"><Icon name="attach" /></FileInputTrigger>
         <span className="composer-hint">{uploading ? "Uploading clips…" : awaitingAnswer ? "Pick above, or type an answer" : busy ? "Working…" : "MP4 or MOV clips"}</span>
         {working && !awaitingAnswer
-          ? <button type="button" className="send-button" onClick={() => void agent.cancel()} aria-label="Stop"><Icon name="stop" /></button>
-          : <button type="submit" className="send-button" disabled={!canSend} aria-label="Send"><Icon name="send" /></button>}
+          ? <Button className="send-button" onClick={() => agent.cancel()} aria-label="Stop"><Icon name="stop" /></Button>
+          : <Button type="submit" className="send-button" disabled={!canSend} aria-label="Send"><Icon name="send" /></Button>}
       </div>
     </form>
-    {dragging && <div className="drop-overlay" aria-hidden="true"><Icon name="attach" size={22} /> Drop clips to attach</div>}
-  </section>;
+    <FileInputDropzone target="document" pasteTarget={() => textarea.current} className="drop-overlay">
+      <Icon name="attach" size={22} /> Drop clips to attach
+    </FileInputDropzone>
+  </FileInput>;
 }

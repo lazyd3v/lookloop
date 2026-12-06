@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@ui-sdk/react/button";
+import { Toggle } from "@ui-sdk/react/toggle";
 import type { EveToolPart } from "eve/react";
 import { useEffect, useRef, useState } from "react";
 import type { MusicCandidate } from "@/lib/studio/project";
@@ -105,22 +107,22 @@ export function MusicPicker({ interaction, candidates, projectId, disabled, onAn
       const isPlaying = preview.playing === option.id;
       const isLoading = preview.loading === option.id;
       return <li key={option.id} className={"music-option" + (picked === option.id ? " picked" : "")}>
-        <button type="button" className="music-play" onClick={() => void preview.toggle(option.id)}
-          aria-label={`${isPlaying ? "Stop" : "Play"} preview of ${option.label}`} disabled={!track}>
+        <Toggle className="music-play" pressed={isPlaying} onPressedChange={() => void preview.toggle(option.id)}
+          aria-label={`Preview ${option.label}`} disabled={!track}>
           {track?.coverUrl && <img src={track.coverUrl} alt="" width={52} height={52} />}
           <span className="music-play-icon">{isLoading ? <span className="spinner" /> : <Icon name={isPlaying ? "stop" : "play"} size={16} />}</span>
-        </button>
+        </Toggle>
         <div className="music-meta">
           <strong title={option.label}>{track ? track.title : option.label}</strong>
           {track && <small>{track.artist}</small>}
           {option.description && <p>{option.description}</p>}
         </div>
-        <button type="button" className="button" disabled={disabled || waiting || submitting !== null}
-          onClick={() => void choose(option.id)}>{submitting === option.id || picked === option.id ? "Picked" : "Use"}</button>
+        <Button className="button" disabled={disabled || waiting || submitting !== null}
+          onClick={() => choose(option.id)} pendingAnnouncement="Picking the track">{submitting === option.id || picked === option.id ? "Picked" : "Use"}</Button>
       </li>;
     })}</ul>
     <footer>
-      <button type="button" className="link-button" disabled={disabled || waiting || submitting !== null} onClick={() => void choose("none")}>No music</button>
+      <Button className="link-button" disabled={disabled || waiting || submitting !== null} onClick={() => choose("none")}>No music</Button>
       <small>{preview.error || (waiting ? "Getting the track…" : "Or type what you’d like instead.")}</small>
     </footer>
   </section>;
@@ -140,8 +142,8 @@ export function QuestionCard({ interaction, disabled, onAnswer }: {
       <p>{interaction.request.prompt}</p>
     </header>
     {interaction.request.options?.length ? <div className="question-options">{interaction.request.options.map(option =>
-      <button key={option.id} type="button" className="button" disabled={disabled || answered} title={option.description}
-        onClick={() => void onAnswer(option.id)}>{option.label}</button>)}
+      <Button key={option.id} className="button" disabled={disabled || answered} title={option.description}
+        onClick={() => onAnswer(option.id)}>{option.label}</Button>)}
     </div> : <footer><small>Reply in the chat below.</small></footer>}
   </section>;
 }

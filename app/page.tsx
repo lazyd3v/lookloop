@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
 import { z } from "zod";
 import { Icon } from "./studio/icons";
 import { Studio } from "./studio/studio";
@@ -45,14 +48,21 @@ export default function Home() {
       {access === "required" ? <form onSubmit={unlock}>
         <h1>Unlock the studio</h1>
         <p>This private studio requires an access password.</p>
-        <label htmlFor="password">Studio password</label>
-        <input id="password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required autoFocus />
+        <Field className="gate-field">
+          <FieldLabel>Studio password</FieldLabel>
+          <PasswordInput value={password} onValueChange={setPassword} required>
+            <PasswordInputControl autoFocus />
+            <PasswordInputToggle className="icon-button small" aria-label="Show password">
+              {state => <Icon name={state.visible ? "eyeOff" : "eye"} size={16} />}
+            </PasswordInputToggle>
+          </PasswordInput>
+        </Field>
         {error && <p className="gate-error" role="alert">{error}</p>}
-        <button className="button primary" disabled={submitting}><Icon name="lock" size={16} /> {submitting ? "Unlocking…" : "Unlock"}</button>
+        <Button type="submit" className="button primary" disabled={submitting}><Icon name="lock" size={16} /> {submitting ? "Unlocking…" : "Unlock"}</Button>
       </form> : access === "error" ? <>
         <h1>Can’t open the studio</h1>
         <p>Check your connection and try again.</p>
-        <button className="button primary" onClick={() => void check()}>Retry</button>
+        <Button className="button primary" onClick={() => check()}>Retry</Button>
       </> : <p role="status">Opening the studio…</p>}
     </div>
   </main>;
