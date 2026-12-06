@@ -41,21 +41,36 @@ export function stagedPath(paths: Staged["paths"], clipId: string) {
   return path;
 }
 
-/** Deletes least recently used staged sources not in `keep` until `bytes` fit. */
-async function makeRoom(vm: MediaVM, bytes: number, keep: Set<string>) {
+/**
+ * Deletes least recently used staged sources not in `keep` until `bytes` plus
+ * the headroom fit. A clip of unknown size gets the headroom only: there is
+ * nothing to reserve for it (studio clips always carry their upload size), so
+ * it is counted in the log instead. If `df` output can't be read, nothing
+ * more is deleted and the log says so; the operation goes on, and a disk that
+ * really is full fails the download or FFmpeg step with its own error.
+ */
+async function makeRoom(vm: MediaVM, bytes: number, unsized: number, keep: Set<string>, log: StageLog) {
+  const start = performance.now();
+  const needed = bytes + DISK_HEADROOM_BYTES;
   const available = async () => Number((await vm.run("df", ["-Pk", SOURCES_DIR])).trim().split("\n").at(-1)?.split(/\s+/)[3]) * 1024;
   let free = await available();
-  if (!Number.isFinite(free) || free >= bytes + DISK_HEADROOM_BYTES) return;
-  const oldestFirst = (await vm.run("ls", ["-tr", SOURCES_DIR]))
-    .split("\n")
-    .filter(name => name.endsWith(".media"))
-    .map(name => `${SOURCES_DIR}/${name}`)
-    .filter(path => !keep.has(path));
-  for (const path of oldestFirst) {
-    await vm.run("rm", ["-f", "--", path]);
-    free = await available();
-    if (free >= bytes + DISK_HEADROOM_BYTES) return;
+  let evicted = 0;
+  if (Number.isFinite(free) && free < needed) {
+    const oldestFirst = (await vm.run("ls", ["-tr", SOURCES_DIR]))
+      .split("\n")
+      .filter(name => name.endsWith(".media"))
+      .map(name => `${SOURCES_DIR}/${name}`)
+      .filter(path => !keep.has(path));
+    for (const path of oldestFirst) {
+      await vm.run("rm", ["-f", "--", path]);
+      evicted++;
+      free = await available();
+      if (!Number.isFinite(free) || free >= needed) break;
+    }
   }
+  const took = performance.now() - start;
+  if (Number.isFinite(free)) log("disk-room", took, { needed, free, evicted, unsized });
+  else log("disk-check-unreadable", took, { needed, evicted, unsized });
 }
 
 // Partial downloads left by an interrupted operation; never mistaken for
@@ -133,7 +148,9 @@ export async function stageClips(
     await makeRoom(
       vm,
       missing.reduce((sum, { clip }) => sum + clip.size, 0),
+      unsized.length,
       keep,
+      log,
     );
   }
   const relay = direct && vm.allowEgress ? await downloadDirect(vm, missing, direct, { progress, log }) : missing;

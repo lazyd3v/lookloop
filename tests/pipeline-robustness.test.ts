@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -241,4 +241,62 @@ test("stderr kept from a long stream never leaves part of a URL behind", () => {
   const { message } = new CommandFailedError("curl", 22, kept);
   assert.ok(!message.includes(SECRET) && !message.includes("signature"), message);
   assert.ok(message.length < 2100);
+});
+
+test("an unreadable df stops eviction and is logged; clips of unknown size are counted", async () => {
+  const { dir, vm, clip, load } = await fixture();
+  const sources = join(dir, "vm", "sources");
+  const lowDisk = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 99 1 99% /\n";
+  try {
+    const sized = { ...clip, size: (await stat(clip.pathname)).size };
+    const stale = ["a", "b", "c"].map(name => `${name.repeat(32)}.media`);
+    const resetStale = async () => {
+      for (const [i, name] of stale.entries()) {
+        await writeFile(join(sources, name), "an original from an earlier edit");
+        await utimes(join(sources, name), 1_000 + i, 1_000 + i);
+      }
+    };
+    const run = async (dfOutputs: string[]) => {
+      for (const name of await readdir(sources)) await rm(join(sources, name));
+      await resetStale();
+      const lines: string[] = [];
+      const log = (stage: string, _ms: number, detail?: object) => {
+        lines.push(`${stage} ${JSON.stringify(detail)}`);
+      };
+      const fake = overrideRun(vm, "df", async () => dfOutputs.shift() ?? "");
+      await stageClips(fake, [sized], load, { log });
+      const left = (await readdir(sources)).filter(name => stale.includes(name));
+      return { lines: lines.filter(line => line.startsWith("disk")), left };
+    };
+
+    // df reads fine and shows room: nothing is evicted.
+    const roomy = lowDisk.replace(" 1 99%", ` ${100 * 1024 ** 2} 1%`);
+    assert.deepEqual(await run([roomy]), {
+      lines: [`disk-room ${JSON.stringify({ needed: sized.size + 4 * 1024 ** 3, free: 100 * 1024 ** 3, evicted: 0, unsized: 0 })}`],
+      left: stale,
+    });
+    // df output can't be read: the run goes on, nothing is evicted, and the log says so.
+    const unreadable = await run(["df: unexpected output"]);
+    assert.deepEqual(unreadable.left, stale);
+    assert.match(unreadable.lines.join(), /^disk-check-unreadable .*"evicted":0/);
+    // Low disk, then unreadable after one eviction: eviction stops there instead of emptying the disk.
+    const midway = await run([lowDisk, "garbage"]);
+    assert.deepEqual(midway.left, stale.slice(1), "only the oldest was evicted");
+    assert.match(midway.lines.join(), /^disk-check-unreadable .*"evicted":1/);
+
+    // A clip without a known size is counted, not silently ignored.
+    const lines: string[] = [];
+    await rm(join(sources, (await readdir(sources)).find(name => !stale.includes(name)) ?? "missing"), { force: true });
+    await stageClips(
+      overrideRun(vm, "df", async () => roomy),
+      [clip],
+      load,
+      {
+        log: (stage, _ms, detail) => lines.push(`${stage} ${JSON.stringify(detail)}`),
+      },
+    );
+    assert.match(lines.find(line => line.startsWith("disk-room")) ?? "", /"unsized":1/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
