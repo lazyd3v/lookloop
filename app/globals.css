@@ -58,6 +58,11 @@ button:not(:disabled) { cursor: pointer; }
 .stage-empty p { margin: 8px 0 0; }
 .details { padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .details-head { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; }
+.details-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.versions { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); }
+.versions button { border: 0; background: transparent; border-radius: 7px; padding: 5px 10px; font-weight: 550; font-size: 13px; color: var(--muted); cursor: pointer; }
+.versions button:hover { color: inherit; }
+.versions button.active { background: var(--panel); color: var(--accent); box-shadow: 0 1px 2px #0000001f; }
 .details h2 { font-size: 15px; margin: 0 0 2px; overflow-wrap: anywhere; }
 .details p { margin: 0; color: var(--muted); }
 .shots { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }

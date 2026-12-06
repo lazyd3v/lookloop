@@ -18,12 +18,20 @@ function Player({ src, label, autoPlay }: { src: string; label: string; autoPlay
   </div>;
 }
 
-function RenderDetails({ render, clips }: { render: Render; clips: Clip[] }) {
+function RenderDetails({ render, renders, clips, onSelect }: { render: Render; renders: Render[]; clips: Clip[]; onSelect: (selection: Selection) => void }) {
   const name = (id: string) => clips.find(clip => clip.id === id)?.name ?? "Clip";
   return <div className="details">
     <div className="details-head">
       <div><h2>{render.title}</h2><p>{render.summary}</p></div>
-      <a className="button" href={render.downloadUrl} download="lookloop-reel.mp4"><Icon name="download" size={16} /> Download</a>
+      <div className="details-actions">
+        {renders.length > 1 && <div className="versions" role="group" aria-label="Version">
+          {renders.map((item, index) =>
+            <button key={item.id} type="button" className={item.id === render.id ? "active" : undefined}
+              aria-pressed={item.id === render.id} title={`${item.title} · ${item.durationSec.toFixed(1)} s`}
+              onClick={() => onSelect({ kind: "render", id: item.id })}>v{index + 1}</button>)}
+        </div>}
+        <a className="button" href={render.downloadUrl} download="lookloop-reel.mp4"><Icon name="download" size={16} /> Download</a>
+      </div>
     </div>
     <ol className="shots">{render.segments.map((segment, index) =>
       <li key={index}>
@@ -59,7 +67,7 @@ export function PreviewPanel({ project, selection, onSelect, freshRenderId }: {
         </div>}
     </div>
 
-    {render && <RenderDetails render={render} clips={clips} />}
+    {render && <RenderDetails render={render} renders={renders} clips={clips} onSelect={onSelect} />}
     {clip && <div className="details"><div className="details-head"><div>
       <h2 title={clip.name}>{clip.name}</h2>
       <p>{[clip.durationSec ? formatSeconds(clip.durationSec) : null, formatBytes(clip.size), clip.analyzed ? "Analyzed" : "Not analyzed yet"].filter(Boolean).join(" · ")}</p>
