@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { CommandFailedError, hashOf, type MediaVM } from "./media-vm";
+import { COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, hashOf, type MediaVM } from "./media-vm";
 import { validatedSource } from "./source-parts";
 
 const exec = promisify(execFile);
@@ -20,12 +20,14 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
     async run(program, args, onStdout) {
       if (onStdout) return streamLocal(program, args, dir, onStdout);
       try {
-        return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+        return (await exec(program, args, { cwd: dir, timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 }))
+          .stdout;
       } catch (error) {
         // A numeric code means the program ran and exited non-zero. A string code
         // (ENOENT, output too large) or a kill signal means it could not finish.
-        const { code, stderr } = error as { code?: unknown; stderr?: unknown };
+        const { code, stderr, killed } = error as { code?: unknown; stderr?: unknown; killed?: boolean };
         if (typeof code === "number") throw new CommandFailedError(program, code, typeof stderr === "string" ? stderr.slice(-4000) : "");
+        if (killed && code == null) throw new CommandTimeoutError(program, COMMAND_TIMEOUT_MS);
         throw error;
       }
     },
@@ -47,7 +49,13 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
 /** Runs a local program and passes its stdout on as it arrives. */
 function streamLocal(program: string, args: string[], cwd: string, onStdout: (text: string) => void): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { cwd, timeout: 900_000, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    // Not spawn's own `timeout`: its timer outlives a program that fails to start.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, COMMAND_TIMEOUT_MS);
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
@@ -57,9 +65,14 @@ function streamLocal(program: string, args: string[], cwd: string, onStdout: (te
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
       stderr = (stderr + text).slice(-4000);
     });
-    child.on("error", reject);
+    child.on("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on("close", (code, signal) => {
-      if (code === 0) resolve(stdout);
+      clearTimeout(timer);
+      if (timedOut) reject(new CommandTimeoutError(program, COMMAND_TIMEOUT_MS));
+      else if (code === 0) resolve(stdout);
       else if (code !== null) reject(new CommandFailedError(program, code, stderr));
       else reject(new Error(`${program} was stopped by ${signal}.`));
     });

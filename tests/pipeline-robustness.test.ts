@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { prepareAnalysis } from "../lib/pipeline/analysis-proxies";
 import { stageClips, UnreadableClipError, type MediaSource } from "../lib/pipeline/staging";
 import { localVM } from "../lib/pipeline/vm/local";
-import { CommandFailedError, type MediaVM } from "../lib/pipeline/vm/media-vm";
+import { COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, type MediaVM } from "../lib/pipeline/vm/media-vm";
+import { sandboxRunner } from "../lib/pipeline/vm/sandbox";
 
 const exec = promisify(execFile);
 
@@ -42,7 +43,10 @@ test("the local VM tells a non-zero exit apart from a command that could not run
         error => error instanceof CommandFailedError && error.exitCode === 3 && error.message.includes("bad input"),
       );
     }
-    await assert.rejects(vm.run("lookloop-no-such-program", []), error => !(error instanceof CommandFailedError));
+    for (const onStdout of [undefined, () => {}]) {
+      // Also checks that a program that never started leaves no timer behind (the test would hang).
+      await assert.rejects(vm.run("lookloop-no-such-program", [], onStdout), error => !(error instanceof CommandFailedError));
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -136,4 +140,55 @@ test("analysis proxies blame the clip only for an ffmpeg rejection, and survive 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+/** Rejects once `signal` aborts, like the SDK's requests do. */
+const untilAborted = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+
+/** A finished command as `@vercel/sandbox` returns it, after `delayMs`. */
+const finishedAfter = (delayMs: number, exitCode: number, stdout = "", stderr = "") =>
+  new Promise(resolve => setTimeout(() => resolve({ exitCode, stdout: async () => stdout, stderr: async () => stderr }), delayMs));
+
+test("sandbox commands get a time limit, and one the sandbox killed is a timeout, not a failed command", async () => {
+  const calls: { timeoutMs?: number }[] = [];
+  const results = [finishedAfter(0, 0, "ok"), finishedAfter(0, 1), finishedAfter(40, 137)];
+  const run = sandboxRunner({
+    runCommand: (async (params: { timeoutMs?: number }) => {
+      calls.push(params);
+      return results.shift();
+    }) as never,
+  });
+  assert.equal(await run("ffprobe", []), "ok");
+  assert.equal(calls[0]?.timeoutMs, COMMAND_TIMEOUT_MS, "every command carries the shared limit");
+  await assert.rejects(run("ffprobe", [], false, 5_000), error => error instanceof CommandFailedError && error.exitCode === 1);
+  assert.equal(calls[1]?.timeoutMs, 5_000);
+  // Killed by the sandbox at its limit (SIGKILL, exit 137): a VM problem, not a bad clip.
+  await assert.rejects(run("ffprobe", [], false, 20), CommandTimeoutError);
+});
+
+test("a sandbox command whose result never arrives is killed and reported as a timeout", async () => {
+  const kills: unknown[] = [];
+  const running = (signal: AbortSignal) => ({
+    kill: async (signal: unknown) => {
+      kills.push(signal);
+    },
+    logs: () => ({ [Symbol.asyncIterator]: () => ({ next: () => untilAborted(signal) }) }),
+    wait: () => untilAborted(signal),
+  });
+  const run = sandboxRunner({
+    runCommand: (async (params: { detached?: boolean; signal: AbortSignal; onStart?: (command: unknown) => void }) => {
+      const command = running(params.signal);
+      if (params.detached) return command;
+      params.onStart?.(command);
+      return untilAborted(params.signal);
+    }) as never,
+  });
+  // Streaming (detached) and waited-for commands alike.
+  await assert.rejects(
+    run("ffmpeg", [], false, 20, () => {}),
+    CommandTimeoutError,
+  );
+  await assert.rejects(run("ffmpeg", [], false, 20), CommandTimeoutError);
+  assert.deepEqual(kills, ["SIGKILL", "SIGKILL"]);
 });

@@ -1,7 +1,8 @@
 // Vercel Sandbox as the media VM: setup, the network policy that keeps private
 // inputs from leaving it, and the per-project warm sandbox. Review together.
 import { randomUUID } from "node:crypto";
-import { CommandFailedError, hashOf, OVERLAY_FONT, type MediaVM } from "./media-vm";
+import type { Command, CommandFinished } from "@vercel/sandbox";
+import { COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, hashOf, OVERLAY_FONT, type MediaVM } from "./media-vm";
 import { stageSourceParts } from "./source-parts";
 
 // Only needed for local experimentation or deployments without a prepared image.
@@ -44,36 +45,60 @@ type RunInSandbox = (
   onStdout?: (text: string) => void,
 ) => Promise<string>;
 
-function sandboxRunner(sandbox: SandboxInstance): RunInSandbox {
-  return async (program, args, sudo = false, timeoutMs, onStdout) => {
+/**
+ * Runs commands in `sandbox`. The sandbox itself kills a command with SIGKILL
+ * once it has run for `timeoutMs` (the SDK's `timeoutMs`, enforced at exec
+ * time even if this process is gone). If its result still hasn't arrived a
+ * little later, the command is killed from here and the call gives up.
+ */
+export function sandboxRunner(sandbox: Pick<SandboxInstance, "runCommand">): RunInSandbox {
+  return async (program, args, sudo = false, timeoutMs = COMMAND_TIMEOUT_MS, onStdout) => {
+    const signal = AbortSignal.timeout(timeoutMs + Math.min(timeoutMs, 30_000));
     const params = {
       cmd: program,
       args,
       sudo,
-      ...(timeoutMs && { timeoutMs }),
+      timeoutMs,
+      signal,
       ...(sudo && { env: { DEBIAN_FRONTEND: "noninteractive" } }),
     };
-    if (onStdout) {
-      // Detached, so output can be read while the command runs.
-      const running = await sandbox.runCommand({ ...params, detached: true });
-      let stdout = "";
-      for await (const line of running.logs()) {
-        if (line.stream === "stdout") {
-          stdout += line.data;
-          onStdout(line.data);
+    const started = performance.now();
+    let command: Command | undefined;
+    let stdout = "";
+    let exitCode: number;
+    let finished: CommandFinished | undefined;
+    try {
+      if (onStdout) {
+        // Detached, so output can be read while the command runs.
+        const running = await sandbox.runCommand({ ...params, detached: true });
+        command = running;
+        for await (const line of running.logs({ signal })) {
+          if (line.stream === "stdout") {
+            stdout += line.data;
+            onStdout(line.data);
+          }
         }
+        exitCode = (await running.wait({ signal })).exitCode;
+      } else {
+        finished = await sandbox.runCommand({
+          ...params,
+          onStart: running => {
+            command = running;
+          },
+        });
+        exitCode = finished.exitCode;
+        if (exitCode === 0) stdout = await finished.stdout();
       }
-      const finished = await running.wait();
-      if (finished.exitCode !== 0) throw new CommandFailedError(`Sandbox ${program}`, finished.exitCode);
-      return stdout;
+    } catch (cause) {
+      if (!signal.aborted) throw cause;
+      await command?.kill("SIGKILL", { abortSignal: AbortSignal.timeout(10_000) }).catch(() => undefined);
+      throw new CommandTimeoutError(`Sandbox ${program}`, timeoutMs);
     }
-    const command = await sandbox.runCommand(params);
-    if (command.exitCode !== 0) {
-      if (program === "apt-get")
-        console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
-      throw new CommandFailedError(`Sandbox ${program}`, command.exitCode);
-    }
-    return command.stdout();
+    if (exitCode === 0) return stdout;
+    if (performance.now() - started >= timeoutMs) throw new CommandTimeoutError(`Sandbox ${program}`, timeoutMs);
+    if (program === "apt-get" && finished)
+      console.error("LookLoop FFmpeg installation:", (await finished.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
+    throw new CommandFailedError(`Sandbox ${program}`, exitCode);
   };
 }
 

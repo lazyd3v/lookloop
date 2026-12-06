@@ -24,6 +24,20 @@ export type MediaVM = {
 export type ClipStream = AsyncIterable<Uint8Array>;
 
 /**
+ * How long one command may run in any VM before it is killed. Far above any
+ * single ffmpeg step LookLoop runs, below the 1800 s route limit.
+ */
+export const COMMAND_TIMEOUT_MS = 900_000;
+
+/** The command ran past its time limit and was killed. A VM problem, not a bad input. */
+export class CommandTimeoutError extends Error {
+  constructor(program: string, timeoutMs: number) {
+    super(`${program} did not finish within ${Math.round(timeoutMs / 1000)} s and was stopped.`);
+    this.name = "CommandTimeoutError";
+  }
+}
+
+/**
  * The command ran and exited with a non-zero code. Every other failure of
  * `run` (the VM unreachable, the program missing) is some other error, so
  * callers can tell a rejected input from a broken VM.
