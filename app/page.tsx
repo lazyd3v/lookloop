@@ -6,10 +6,9 @@ import { z } from "zod";
 import { ReelReview } from "./reel-review";
 import { reelResultSchema, type ReelResult } from "@/lib/reel-catalog";
 
-import { MAX_CLIP_BYTES, MAX_TOTAL_CLIP_BYTES, validJobId, videoExtension } from "@/lib/server/media-paths";
+import { formatVideoSize, validJobId, videoExtension } from "@/lib/server/media-paths";
 import { clipPath, pendingFile, readDraft, removePendingFile, sameFile, saveDraft, savePendingFile, type DraftClip } from "@/lib/client/clip-draft";
 
-const minFiles = 3, maxFiles = 6;
 const mediaTypes: Record<string, string> = {mp4: "video/mp4", mov: "video/quicktime"};
 const jobShape = z.object({
   status: z.enum(["queued", "processing", "completed", "failed"]),
@@ -29,7 +28,6 @@ async function readJson(response: Response) {
   return data;
 }
 const pause = (ms:number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-const mb = (bytes:number) => bytes >= 1_000_000_000 ? "1 GB" : `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 function Icon({name, size = 20}: {name:"upload" | "film" | "spark" | "close" | "arrow" | "lock";size?:number}) {
   const paths = {
@@ -162,7 +160,7 @@ export default function Home() {
     async function poll() {
       if (stop) return;
       setProgress((current) => current || {label:"Opening your edit", percent:null});
-      for (let attempt = 0; attempt < 420 && !stop; attempt++) {
+      for (let attempt = 0; attempt < 1000 && !stop; attempt++) {
         try {
           const response = await fetch("/api/reels/" + jobId, {cache:"no-store"});
           if (stop) return;
@@ -218,18 +216,13 @@ export default function Home() {
     let warning = "";
     const next = [...inputsRef.current];
     for (const file of files) {
-      if (!videoExtension(file.name) || !file.size || file.size > MAX_CLIP_BYTES || file.name.length > 150) {
-        warning = "Use MP4 or MOV clips up to 1 GB each, with short filenames.";
+      if (!videoExtension(file.name) || !file.size || file.name.length > 150) {
+        warning = "Use non-empty MP4 or MOV clips with short filenames.";
         continue;
       }
       const existing = next.findIndex((item) => sameFile(item, file));
       if (existing >= 0) {
         if (!next[existing].file && !next[existing].uploaded) next[existing] = rememberFile(next[existing], file);
-        continue;
-      }
-      if (next.length >= maxFiles) { warning = "A Reel can use up to 6 clips."; continue; }
-      if (next.reduce((sum, item) => sum + item.size, file.size) > MAX_TOTAL_CLIP_BYTES) {
-        warning = "Keep the combined clip size to 1 GB or less.";
         continue;
       }
       next.push(rememberFile({id:crypto.randomUUID(), name:file.name, size:file.size, lastModified:file.lastModified, uploaded:false}, file));
@@ -256,7 +249,7 @@ export default function Home() {
   }
 
   async function generate() {
-    if (inputs.length < minFiles || progress || checkingClips || starting.current) return;
+    if (!inputs.length || progress || checkingClips || starting.current) return;
     starting.current = true;
     restart();
     setProgress({label:"Checking source clips", percent:0});
@@ -335,20 +328,20 @@ export default function Home() {
         <ReelReview key={jobId} result={result}/>
       </section> :
       <section className="panel work-panel" aria-labelledby="input-title">
-        <div className="section-heading"><div><p className="eyebrow">01 / SOURCE FOOTAGE</p><h2 id="input-title">Add your clips</h2></div><span className="file-count">{inputs.length} / {maxFiles}</span></div>
+        <div className="section-heading"><div><p className="eyebrow">01 / SOURCE FOOTAGE</p><h2 id="input-title">Add your clips</h2></div><span className="file-count">{inputs.length} {inputs.length === 1 ? "clip" : "clips"}</span></div>
         <input ref={inputRef} type="file" accept=".mp4,.mov,video/mp4,video/quicktime" multiple onChange={picked} hidden />
-        {(inputs.length < maxFiles || needsOriginal) && !progress && !checkingClips && <button type="button" className={"dropzone" + (dragging ? " dragging" : "")}
+        {!progress && !checkingClips && <button type="button" className={"dropzone" + (dragging ? " dragging" : "")}
           onDragOver={(event) => {event.preventDefault();setDragging(true);}} onDragLeave={() => setDragging(false)}
           onDrop={(event) => {event.preventDefault();setDragging(false);addFiles(Array.from(event.dataTransfer.files));}}
           onClick={() => inputRef.current?.click()}>
           <span className="feature-icon"><Icon name="upload" /></span>
           <strong>{needsOriginal ? "Re-select missing clips" : inputs.length ? "Add more clips" : "Drop your videos here"}</strong>
           <span><b>Choose files</b> or drag and drop</span>
-          <small>MP4 or MOV · Up to 2 min per clip · 1 GB total</small>
+          <small>MP4 or MOV</small>
         </button>}
         {inputs.length > 0 && <ul className="input-list" aria-label="Source clips">{inputs.map((input,index) => <li className="input-clip" key={input.id}>
           <div className="thumb"><Icon name="film" size={18}/>{input.url && <video muted playsInline preload="metadata" src={input.url + "#t=0.1"} aria-hidden="true" onError={(e) => {e.currentTarget.hidden=true;}}/>}</div>
-          <div className="file-name"><strong title={input.name}>{input.name}</strong><small>{checkingClips ? `Clip ${index + 1} · ${mb(input.size)}` : `${input.uploaded ? "Uploaded" : input.file ? "Ready to upload" : "Original needed"} · ${mb(input.size)}`}</small></div>
+          <div className="file-name"><strong title={input.name}>{input.name}</strong><small>{checkingClips ? `Clip ${index + 1} · ${formatVideoSize(input.size)}` : `${input.uploaded ? "Uploaded" : input.file ? "Ready to upload" : "Original needed"} · ${formatVideoSize(input.size)}`}</small></div>
           {!progress && !checkingClips && <button type="button" className="icon-button" onClick={() => remove(input)} aria-label={`Remove ${input.name}`}><Icon name="close" size={17}/></button>}
         </li>)}</ul>}
         {progress && <div aria-live="polite" className="progress-box"><strong>{progress.label}</strong>
@@ -359,9 +352,9 @@ export default function Home() {
         {restoreWarning && <p role="status" className="notice">{restoreWarning}</p>}
         {error && <p className="notice" role="alert">{error}</p>}
         <div className="panel-foot">
-          <p>{jobId ? "Your edit is saved in this browser so you can come back later." : "Use 3–6 clips with 15+ seconds total. Uploaded clips stay available in this browser."}</p>
+          <p>{jobId ? "Your edit is saved in this browser so you can come back later." : "Add one or more clips. Uploaded clips stay available in this browser."}</p>
           {!progress && jobId ? <div className="retry"><button className="text-button" onClick={() => restart()}>Start over</button><button className="button primary" onClick={reopen}>Reopen edit <Icon name="arrow" size={18}/></button></div> :
-            <div className="retry">{inputs.length > 0 && !progress && !checkingClips && <button className="text-button" type="button" title="Clear this browser’s selection without deleting uploaded files" onClick={() => restart(true)}>Clear selection</button>}<button className="button primary" type="button" disabled={inputs.length < minFiles || Boolean(progress) || checkingClips || needsOriginal} onClick={() => void generate()}><Icon name="spark" size={18}/> Generate Reel <Icon name="arrow" size={18}/></button></div>}
+            <div className="retry">{inputs.length > 0 && !progress && !checkingClips && <button className="text-button" type="button" title="Clear this browser’s selection without deleting uploaded files" onClick={() => restart(true)}>Clear selection</button>}<button className="button primary" type="button" disabled={!inputs.length || Boolean(progress) || checkingClips || needsOriginal} onClick={() => void generate()}><Icon name="spark" size={18}/> Generate Reel <Icon name="arrow" size={18}/></button></div>}
         </div>
       </section>}
 

@@ -42,7 +42,7 @@ const mediaPath = z.string().max(2048).refine((url) => {
 export const reelResultSchema = z.object({
   title: content.max(100).optional(),
   summary: content.max(700),
-  clips: z.array(schemas.Clip.refine((clip) => clip.outSeconds > clip.inSeconds)).min(1).max(12),
+  clips: z.array(schemas.Clip.refine((clip) => clip.outSeconds > clip.inSeconds)).nonempty(),
   decisions: z.array(content.max(400)).max(8),
   caption: content.max(1500).optional(),
   videoUrl: mediaPath,
@@ -73,7 +73,7 @@ const kind = z.enum(["Results", "VideoResult", "Summary", "Timeline", "Clip", "D
 const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/).refine((id) => !["constructor", "prototype", "__proto__"].includes(id));
 const specShape = z.object({
   root: key,
-  elements: z.record(key, z.object({ type: kind, props: z.record(z.string(), z.unknown()), children: z.array(key).max(12).optional() }).strict()),
+  elements: z.record(key, z.object({ type: kind, props: z.record(z.string(), z.unknown()), children: z.array(key).optional() }).strict()),
 }).strict();
 
 // No bindings, model-provided URLs, HTML, events, state, overrides or actions.
@@ -82,7 +82,7 @@ export function validateReelSpec(value: unknown, result: ReelResult): Spec | nul
   const parsed = specShape.safeParse(value);
   if (!parsed.success) return null;
   const { root, elements } = parsed.data;
-  if (Object.keys(elements).length > 18) return null;
+  if (Object.keys(elements).length !== result.clips.length + 5 + Number(Boolean(result.caption))) return null;
   const doc = elements[root];
   if (doc?.type !== "Results") return null;
   const categories = (doc.children || []).map((id) => elements[id]?.type);

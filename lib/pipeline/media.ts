@@ -1,14 +1,13 @@
 import { createWriteStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { MAX_CLIP_BYTES } from "../server/media-paths";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
-  checkClips, MAX_SOURCE_SECONDS, validatePlan,
+  checkClips, validatePlan,
   type ClipMetadata, type ReelPlan, type SourceClip,
 } from "./plan";
 
@@ -35,7 +34,15 @@ type MediaVM = {
 type ClipStream = AsyncIterable<Uint8Array>;
 type LoadSource = (source: SourceClip) => Promise<ClipStream>;
 type Mode = "sandbox" | "local";
-export type PreparedClip = ClipMetadata & { analysisVideo: Buffer };
+export type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
+export type PreparedClip = ClipMetadata & { analysisParts: () => AsyncIterable<AnalysisPart> };
+
+export class UnreadableClipError extends Error {
+  constructor(name: string) {
+    super(`“${name.replace(/[“”]/g, '"')}” couldn’t be read. Try re-exporting it as an H.264 MP4.`);
+    this.name = "UnreadableClipError";
+  }
+}
 
 export class MediaSetupError extends Error {
   constructor(cause: unknown) {
@@ -50,13 +57,14 @@ const PART_BYTES = 16 * 1024 * 1024;
 const UPLOAD_CONCURRENCY = 4;
 
 async function* validatedSource(source: ClipStream) {
-  let total = 0;
+  let hasContent = false;
   for await (const chunk of source) {
-    total += chunk.byteLength;
-    if (total > MAX_CLIP_BYTES) throw new Error("The source clip exceeds 1 GB.");
-    if (chunk.byteLength) yield chunk;
+    if (chunk.byteLength) {
+      hasContent = true;
+      yield chunk;
+    }
   }
-  if (total === 0) throw new Error("The source clip is empty.");
+  if (!hasContent) throw new Error("The source clip is empty.");
 }
 
 async function* splitSource(source: ClipStream) {
@@ -108,7 +116,7 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
     const dir = await mkdtemp(join(tmpdir(), "lookloop-"));
     return {
       async run(program, args) {
-        return (await exec(program, args, { cwd: dir, timeout: 90_000 })).stdout;
+        return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
       },
       read: (file) => readFile(join(dir, file)),
       write: (file, data) => writeFile(join(dir, file), data),
@@ -123,8 +131,11 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
   const snapshotId = process.env.LOOKLOOP_FFMPEG_SNAPSHOT?.trim();
   const vmOptions = {
     persistent: false,
-    resources: { vcpus: 2 },
-    timeout: 295_000,
+    // 4K sources are decode-bound. The Sandbox API currently rejects more than
+    // 4 vCPUs for this team (400 `resources.vcpus` should be <= 4).
+    resources: { vcpus: 4 },
+    // Outlive the reel route's 1800s maxDuration; stop() still ends it early.
+    timeout: 1_810_000,
   } as const;
   // A prepared snapshot boots with no egress, even during verification.
   let fromSnapshot = false;
@@ -199,7 +210,7 @@ async function createMediaVM(mode: Mode): Promise<MediaVM> {
         sandbox.writeFiles([{ path, content }], { signal: AbortSignal.timeout(45_000) }));
       // The names are fixed by LookLoop, not source filenames. Positional args
       // (no interpolation) keep assembly safe even if the name rules change.
-      await run("sh", ["-ec", 'out="$1"; shift; cat -- "$@" > "$out"; rm -- "$@"', "assemble", file, ...parts], false, 30_000);
+      await run("sh", ["-ec", 'out="$1"; shift; cat -- "$@" > "$out"; rm -- "$@"', "assemble", file, ...parts], false, 300_000);
     },
     async stop() { await sandbox.stop(); },
   };
@@ -226,35 +237,46 @@ async function stageClips(vm: MediaVM, clips: SourceClip[], load: LoadSource): P
       ])) as { streams?: Array<{width?: number; height?: number; duration?: string}>; format?: {duration?:string} };
       const video = probe.streams?.[0];
       const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
-      if (!video?.width || !video?.height || !duration || duration > MAX_SOURCE_SECONDS ||
-          video.width * video.height > 9_437_184 || duration < 0.5) throw new Error("Unsupported clip.");
-      output.push({ ...clip, durationSec: Math.floor(duration * 1000) / 1000, width: video.width, height: video.height });
+      if (!video?.width || !video?.height || !duration) throw new Error("Unsupported clip.");
+      output.push({ ...clip, durationSec: duration, width: video.width, height: video.height });
     } catch {
-      throw new Error(`“${clip.name}” couldn’t be decoded. Use an MP4 or MOV clip under 2 minutes and at most 4K.`);
+      throw new UnreadableClipError(clip.name);
     }
   }
   checkClips(output);
   return output;
 }
 
-async function sampleStage(vm: MediaVM, metadata: ClipMetadata[]): Promise<PreparedClip[]> {
-  // One compact, continuous proxy at a time. Keep the source timeline and audio
-  // while bounding outbound upload size (~3.7 MB at the 120 s clip limit).
-  const prepared: PreparedClip[] = [];
-  for (const [i, clip] of metadata.entries()) {
-    const out = `analysis-${i}.mp4`;
-    await vm.run("ffmpeg", [
-      ...ffFlags, "-threads", "2", ...inputFlags, "-i", inputName(i),
-      "-t", clip.durationSec.toFixed(3), "-map", "0:v:0", "-map", "0:a:0?",
-      "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-filter_threads", "1",
-      "-vf", "fps=8,scale=360:480:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",
-      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads", "2",
-      "-b:v", "200k", "-maxrate", "200k", "-bufsize", "200k", "-c:a", "aac", "-b:a", "32k",
-      "-ac", "1", "-ar", "24000", "-movflags", "+faststart", out,
-    ]);
-    prepared.push({ ...clip, analysisVideo: await vm.read(out) });
-  }
-  return prepared;
+function prepareAnalysis(vm: MediaVM, metadata: ClipMetadata[]): PreparedClip[] {
+  // Split long sources into equally sized continuous windows so no short tail
+  // is lost. Produce proxies on demand to bound memory, not source duration.
+  return metadata.map((clip, i) => ({
+    ...clip,
+    async *analysisParts() {
+      const windows = Math.ceil(clip.durationSec / 120);
+      const out = `analysis-${i}.mp4`;
+      for (let part = 0; part < windows; part++) {
+        const startSec = clip.durationSec * (part / windows);
+        const durationSec = clip.durationSec * ((part + 1) / windows) - startSec;
+        try {
+          await vm.run("ffmpeg", [
+            ...ffFlags, "-ss", startSec.toFixed(6), "-threads", "0", ...inputFlags, "-i", inputName(i),
+            "-t", durationSec.toFixed(6), "-map", "0:v:0", "-map", "0:a:0?",
+            "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-filter_threads", "1",
+            "-vf", "tpad=stop=1:stop_mode=clone,fps=8:eof_action=pass,scale=360:480:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,setsar=1",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads", "2",
+            "-b:v", "200k", "-maxrate", "200k", "-bufsize", "200k", "-c:a", "aac", "-b:a", "32k",
+            "-ac", "1", "-ar", "24000", "-movflags", "+faststart", out,
+          ]);
+          const video = await vm.read(out);
+          await vm.run("rm", ["--", out]);
+          yield { startSec, durationSec, video };
+        } catch {
+          throw new UnreadableClipError(clip.name);
+        }
+      }
+    },
+  }));
 }
 
 async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan): Promise<Buffer> {
@@ -265,12 +287,13 @@ async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan
   for (const [i, segment] of validated.segments.entries()) {
     const sourceIndex = metadata.findIndex(c => c.id === segment.clipId);
     timelineSec += segment.endSec - segment.startSec;
-    const nextFrame = Math.round(timelineSec * 30);
+    const nextFrame = Math.max(timelineFrames + 1, Math.round(timelineSec * 30));
     const frames = nextFrame - timelineFrames;
     timelineFrames = nextFrame;
     const filter = [
       "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
-      "pad=720:1280:(ow-iw)/2:(oh-ih)/2:color=0x181818", "setsar=1", "fps=30",
+      "pad=720:1280:(ow-iw)/2:(oh-ih)/2:color=0x181818", "setsar=1",
+      "tpad=stop=1:stop_mode=clone", "fps=30:eof_action=pass",
       "tpad=stop_mode=clone:stop_duration=0.15",
     ];
     const text = segment.overlay.trim().replace(/[\r\n\t]/g, " ");
@@ -282,7 +305,7 @@ async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan
     }
     const out = `part-${i}.mp4`;
     await vm.run("ffmpeg", [
-      ...ffFlags, "-ss", segment.startSec.toFixed(3), "-threads", "2", ...inputFlags, "-i", inputName(sourceIndex),
+      ...ffFlags, "-ss", segment.startSec.toFixed(3), "-threads", "0", ...inputFlags, "-i", inputName(sourceIndex),
       "-frames:v", String(frames), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
       "-filter_threads", "1", "-vf", filter.join(","), "-c:v", "libx264", "-threads", "2",
       "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", out,
@@ -303,10 +326,6 @@ async function withMediaVM<T>(mode: Mode, fn: (vm: MediaVM) => Promise<T>): Prom
   }
 }
 
-export async function sampleSources(clips: SourceClip[], load: LoadSource, mode: Mode = "sandbox"): Promise<PreparedClip[]> {
-  return withMediaVM(mode, async vm => sampleStage(vm, await stageClips(vm, clips, load)));
-}
-
 export async function renderReel(clips: SourceClip[], plan: ReelPlan, load: LoadSource, mode: Mode = "sandbox"): Promise<Buffer> {
   return withMediaVM(mode, async vm => renderStage(vm, await stageClips(vm, clips, load), plan));
 }
@@ -320,7 +339,7 @@ export async function produceReel(
 ): Promise<{ plan: ReelPlan; video: Buffer }> {
   return withMediaVM(mode, async vm => {
     const metadata = await stageClips(vm, clips, load);
-    const plan = validatePlan(await createPlan(await sampleStage(vm, metadata)), metadata);
+    const plan = validatePlan(await createPlan(prepareAnalysis(vm, metadata)), metadata);
     return { plan, video: await renderStage(vm, metadata, plan) };
   });
 }

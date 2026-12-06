@@ -1,20 +1,19 @@
 import { z } from "zod";
-import { MAX_CLIP_BYTES, MAX_TOTAL_CLIP_BYTES, validJobId, videoExtension } from "../server/media-paths";
+import { validJobId, videoExtension } from "../server/media-paths";
 
 const key = "lookloop-draft-v1";
 const clipShape = z.object({
   id: z.string().refine(validJobId),
   name: z.string().min(1).max(150).refine(name => !!videoExtension(name)),
-  size: z.number().int().positive().max(MAX_CLIP_BYTES),
+  size: z.number().int().positive(),
   lastModified: z.number().int().nonnegative(),
   uploaded: z.boolean(),
 });
 export type DraftClip = z.infer<typeof clipShape>;
 const draftShape = z.object({
-  clips: z.array(clipShape).max(6),
+  clips: z.array(clipShape),
   jobId: z.string().refine(validJobId).nullable(),
-}).refine(({clips}) => new Set(clips.map(({id}) => id)).size === clips.length &&
-  clips.reduce((sum, {size}) => sum + size, 0) <= MAX_TOTAL_CLIP_BYTES);
+}).refine(({clips}) => new Set(clips.map(({id}) => id)).size === clips.length);
 export type ClipDraft = z.infer<typeof draftShape>;
 
 export function clipPath(clip: Pick<DraftClip, "id" | "name">) {

@@ -2,7 +2,7 @@ import { handleUpload } from '@vercel/blob/client';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authorized, validOrigin } from '@/lib/server/access';
-import { MAX_CLIP_BYTES, VIDEO_TYPES, validClipPath, validJobId, videoExtension } from '@/lib/server/media-paths';
+import { VIDEO_TYPES, validClipPath, validJobId, videoExtension } from '@/lib/server/media-paths';
 import { storedObjectSize, usesBlob, writeLocalUpload } from '@/lib/server/storage';
 
 export async function GET(req: NextRequest) {
@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   const options = { headers: { 'Cache-Control': 'private, no-store' } };
   if (pathname === null) return NextResponse.json({ direct }, options);
   const size = Number(req.nextUrl.searchParams.get('size'));
-  if (!validClipPath(pathname) || !Number.isSafeInteger(size) || size < 1 || size > MAX_CLIP_BYTES) {
+  if (!validClipPath(pathname) || !Number.isSafeInteger(size) || size < 1) {
     return NextResponse.json({ error: 'Invalid clip handle or size.' }, { status: 400 });
   }
   try {
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
         request: req,
         onBeforeGenerateToken: async (pathname) => {
           if (!authorized(req) || !validOrigin(req) || !validClipPath(pathname)) throw new Error('Upload not permitted.');
-          return { allowedContentTypes: VIDEO_TYPES, maximumSizeInBytes: MAX_CLIP_BYTES, addRandomSuffix: false, allowOverwrite: false };
+          return { allowedContentTypes: VIDEO_TYPES, addRandomSuffix: false, allowOverwrite: false };
         },
         onUploadCompleted: async () => {}
       }));
@@ -47,12 +47,8 @@ export async function POST(req: NextRequest) {
   if (!ext || (id !== null && !validJobId(id)) || !req.body) {
     return NextResponse.json({ error: 'Upload an MP4 or MOV with a valid clip ID.' }, { status: 400 });
   }
-  if (Number(req.headers.get('content-length')) > MAX_CLIP_BYTES) {
-    return NextResponse.json({ error: 'Upload exceeds 1 GB.' }, { status: 413 });
-  }
   const pathname = `clips/${id ?? randomUUID()}.${ext}`;
-  const written = await writeLocalUpload(pathname, req.body, MAX_CLIP_BYTES);
+  const written = await writeLocalUpload(pathname, req.body);
   if (written === 'empty') return NextResponse.json({ error: 'Empty clip.' }, { status: 400 });
-  if (written === 'too-large') return NextResponse.json({ error: 'Upload exceeds 1 GB.' }, { status: 413 });
   return NextResponse.json({ pathname });
 }

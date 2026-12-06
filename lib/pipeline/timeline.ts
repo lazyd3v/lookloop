@@ -40,5 +40,5 @@ export function cleanWindows(usable: TimeWindow[], avoid: TimeWindow[], duration
   return windows.map(({ startSec, endSec }) => ({
     startSec: Math.ceil(startSec * 1000) / 1000,
     endSec: Math.floor(endSec * 1000) / 1000,
-  })).filter(w => w.endSec - w.startSec >= 0.5 - 1e-6);
+  })).filter(w => w.endSec > w.startSec);
 }

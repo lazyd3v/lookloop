@@ -8,19 +8,20 @@ import { readObject, usesBlob, writeObject } from '@/lib/server/storage';
 import { jobTimedOut } from '@/lib/server/job-timeout';
 import { resolveAnalysisModel } from '@/lib/pipeline/vision';
 
-export const maxDuration = 300;
+// Large 4K sources need longer than the 300s default (Pro extended duration).
+export const maxDuration = 1800;
 export const runtime = 'nodejs';
 const schema = z.object({ clips: z.array(z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
   name: z.string().trim().min(1).max(150),
   pathname: z.string().max(150).refine(validClipPath),
-}).strict()).min(3).max(6) }).strict();
+}).strict()).nonempty() }).strict();
 
 export async function POST(req: NextRequest) {
   if (!authorized(req) || !validOrigin(req)) return NextResponse.json({ error: 'Sign in first.' }, { status: 401 });
   if (process.env.VERCEL === '1' && !usesBlob()) return NextResponse.json({ error: 'Private Blob storage is not configured.' }, { status: 503 });
   const parsed = schema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Upload 3–6 valid clips first.' }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: 'Upload at least one valid clip first.' }, { status: 400 });
   const { clips } = parsed.data;
   if (new Set(clips.map(c => c.id)).size !== clips.length || new Set(clips.map(c => c.pathname)).size !== clips.length) {
     return NextResponse.json({ error: 'Use distinct video files.' }, { status: 400 });
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
   // A new model can re-edit retained uploads without re-uploading.
   const analysisModel = resolveAnalysisModel();
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify(['motion-audio-v1', analysisModel, ...clips.map(c => c.pathname)]))
+    .update(JSON.stringify(['windowed-analysis-v1', analysisModel, ...clips.map(c => c.pathname)]))
     .digest('hex');
   let cachePath = `requests/${fingerprint}.txt`;
   let slotOpen = false;

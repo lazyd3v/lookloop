@@ -1,7 +1,7 @@
 import { getVercelOidcToken } from "@vercel/oidc";
 import { Client } from "eve/client";
 import { z } from "zod";
-import { checkClips, MIN_REEL_SECONDS, MIN_REEL_SOURCE_CLIPS, reelPlanSchema, validatePlan, type ClipMetadata, type ReelPlan, type ClipCutConstraints } from "../pipeline/plan";
+import { checkClips, reelPlanSchema, validatePlan, type ClipMetadata, type ReelPlan, type ClipCutConstraints } from "../pipeline/plan";
 import type { ClipAnalysis } from "../pipeline/vision";
 import { reelLayoutSchema } from "../reel-catalog";
 
@@ -11,10 +11,8 @@ export type ReelLayout = EditorOutput["layout"];
 export type EditorInput = { intent?: string; clips: ClipMetadata[]; visuals: ClipAnalysis[] };
 
 export class InsufficientUsableFootageError extends Error {
-  constructor(clips: number, seconds: number) {
-    super(clips < MIN_REEL_SOURCE_CLIPS
-      ? `Usable footage was found in ${clips} of your clips. Add steadier footage so at least ${MIN_REEL_SOURCE_CLIPS} clips can be used.`
-      : `Only ${Math.floor(seconds * 10) / 10} seconds of usable footage remained. Add longer, steadier clips to reach ${MIN_REEL_SECONDS} seconds.`);
+  constructor() {
+    super("No usable footage was found. Try a clip with a clear, steady shot.");
     this.name = "InsufficientUsableFootageError";
   }
 }
@@ -58,11 +56,8 @@ export async function planEdit(input: EditorInput, options: EditorOptions = {}):
     const { shotType, description, moments, usableWindows, avoidWindows, audio } = byClip.get(id)!;
     return { clipId: id, durationSec, width, height, shotType, description, moments, usableWindows, avoidWindows, audio };
   });
-  const usableSourceClips = data.filter(clip => clip.usableWindows.length > 0);
-  const usableSeconds = usableSourceClips.reduce((total, clip) =>
-    total + clip.usableWindows.reduce((seconds, w) => seconds + w.endSec - w.startSec, 0), 0);
-  if (usableSourceClips.length < MIN_REEL_SOURCE_CLIPS || usableSeconds < MIN_REEL_SECONDS - 1e-6) {
-    throw new InsufficientUsableFootageError(usableSourceClips.length, usableSeconds);
+  if (!data.some(clip => clip.usableWindows.length > 0)) {
+    throw new InsufficientUsableFootageError();
   }
   const message = `Edit the following footage into one Reel. This JSON contains only the studio brief and observed source properties:\n${JSON.stringify({ brief: input.intent?.slice(0, 700) ?? "", clips: data })}`;
   const client = await makeClient(options);

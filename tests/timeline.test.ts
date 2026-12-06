@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validatePlan, type ReelPlan } from "../lib/pipeline/plan";
-import { mapClipAnalysis, recoverClipObservation } from "../lib/pipeline/vision";
+import { checkClips, validatePlan, type ReelPlan } from "../lib/pipeline/plan";
+import { joinClipAnalysis, mapClipAnalysis, recoverClipObservation } from "../lib/pipeline/vision";
 
 const clips = ["a", "b", "c"].map(id => ({
   id, name: id, pathname: "", durationSec: 8, width: 1080, height: 1920,
@@ -54,7 +54,7 @@ test("recovers transport formatting without weakening rejected ranges", () => {
   assert.throws(() => recoverClipObservation(JSON.stringify({...raw, avoidWindows:[{startSec:"unreadable",endSec:5}]})));
 });
 
-test("accepts three clean cuts from two sources but not a single source", () => {
+test("accepts clean cuts from one or more sources without a minimum duration", () => {
   const longerClips = clips.map(clip => ({ ...clip, durationSec: 20 }));
   const timelines = [
     ...longerClips.slice(0, 2).map(clip => mapClipAnalysis({
@@ -66,8 +66,29 @@ test("accepts three clean cuts from two sources but not a single source", () => 
   const segments = [[0, 1, 6], [1, 1, 6], [0, 9, 14]].map(([clip, startSec, endSec]) =>
     ({ ...plan.segments[0], clipId: longerClips[clip].id, startSec, endSec }));
   assert.deepEqual(validatePlan({ ...plan, segments }, longerClips, timelines).segments, segments);
-  assert.throws(() => validatePlan({ ...plan, segments: segments.slice(0, 2) }, longerClips, timelines));
+  assert.doesNotThrow(() => validatePlan({ ...plan, segments: segments.slice(0, 2) }, longerClips, timelines));
   const singleSource = [{ startSec: 1, endSec: 6 }, { startSec: 9, endSec: 14 }, { startSec: 14, endSec: 19 }]
     .map(range => ({ ...plan.segments[0], ...range }));
-  assert.throws(() => validatePlan({ ...plan, segments: singleSource }, longerClips, timelines), /2 different clips/);
+  assert.doesNotThrow(() => validatePlan({ ...plan, segments: singleSource }, longerClips.slice(0, 1), timelines));
+  assert.doesNotThrow(() => validatePlan({ ...plan, segments: [{ ...singleSource[0], endSec: 1.2 }] }, longerClips, timelines));
+});
+
+test("accepts more than six sources and more than ten cuts without a runtime cap", () => {
+  const many = Array.from({ length: 14 }, (_, i) => ({ ...clips[0], id: String(i) }));
+  checkClips(many);
+  assert.throws(() => checkClips([]), /one or more/);
+  assert.throws(() => checkClips([many[0], many[0]]), /distinct/);
+  const segments = many.map(({ id }) => ({ ...plan.segments[0], clipId: id }));
+  assert.deepEqual(validatePlan({ ...plan, segments }, many).segments, segments);
+});
+
+test("maps usable and rejected windows back to the full source timeline", () => {
+  const source = { ...clips[0], durationSec: 16 };
+  const first = mapClipAnalysis(input, clips[0]);
+  const second = mapClipAnalysis({ ...input, description: "Second half" }, clips[0]);
+  const combined = joinClipAnalysis(source, [{ startSec: 0, analysis: first }, { startSec: 8, analysis: second }]);
+  assert.equal(combined.durationSec, 16);
+  assert.deepEqual(combined.usableWindows, [{ startSec: 0.9, endSec: 8 }, { startSec: 8.9, endSec: 16 }]);
+  assert.deepEqual(combined.moments.map(m => m.second), [5, 13]);
+  assert.deepEqual(combined.avoidWindows.map(({ startSec, endSec }) => [startSec, endSec]), [[0, 0.9], [8, 8.9]]);
 });

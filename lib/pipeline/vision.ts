@@ -3,6 +3,7 @@ import { get, put } from "@vercel/blob";
 import { generateText, NoObjectGeneratedError, Output } from "ai";
 import { z } from "zod";
 import type { PreparedClip } from "./media";
+import type { ClipMetadata } from "./plan";
 import { cleanWindows, normalizeWindow, timeWindowSchema } from "./timeline";
 
 export const ANALYSIS_MODEL = "google/gemini-4-hydrogen";
@@ -19,6 +20,9 @@ const CACHE_LIMIT = 48;
 const BLOB_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const blobCachePath = (key: string) => `analysis-cache/${ANALYSIS_VERSION}/${key}.json`;
 const sampleFps = 3;
+// Per inference call. Proxy encoding of long 4K sources happens between calls
+// and is bounded by the job's function duration, not this limit.
+const MODEL_CALL_TIMEOUT_MS = 180_000;
 
 const clipVisionSchema = z.object({
   description: z.string().min(1).max(240),
@@ -124,7 +128,7 @@ function remember(key: string, output: ClipObservation, expires = Date.now() + C
   cached.set(key, { output, expires });
 }
 
-export function mapClipAnalysis(raw: unknown, clip: Omit<PreparedClip, "analysisVideo">): ClipAnalysis {
+export function mapClipAnalysis(raw: unknown, clip: ClipMetadata): ClipAnalysis {
   const result = clipVisionSchema.parse(raw);
   const avoidWindows = result.avoidWindows.flatMap(entry => {
     const timing = normalizeWindow(entry, clip.durationSec);
@@ -147,7 +151,7 @@ export function mapClipAnalysis(raw: unknown, clip: Omit<PreparedClip, "analysis
   };
 }
 
-async function analyzeClip(clip: PreparedClip, signal: AbortSignal): Promise<ClipAnalysis> {
+async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, signal: AbortSignal): Promise<ClipAnalysis> {
   if (!clip.analysisVideo.length || clip.analysisVideo.length > MAX_PROXY_BYTES) {
     throw new Error("The compressed video proxy exceeds the analysis input limit.");
   }
@@ -176,7 +180,7 @@ async function analyzeClip(clip: PreparedClip, signal: AbortSignal): Promise<Cli
     model,
     maxRetries: 0,
     maxOutputTokens: 2700,
-    abortSignal: signal,
+    abortSignal: AbortSignal.any([signal, AbortSignal.timeout(MODEL_CALL_TIMEOUT_MS)]),
     providerOptions: {
       gateway: { zeroDataRetention: true },
       google: {
@@ -212,25 +216,60 @@ async function analyzeClip(clip: PreparedClip, signal: AbortSignal): Promise<Cli
   return result;
 }
 
+export function joinClipAnalysis(clip: ClipMetadata, parts: { startSec: number; analysis: ClipAnalysis }[]): ClipAnalysis {
+  const first = parts[0]?.analysis;
+  if (!first) throw new Error("Missing analysis for this clip.");
+  if (parts.length === 1 && parts[0].startSec === 0 && first.durationSec === clip.durationSec) return first;
+  const shift = <T extends { startSec: number; endSec: number }>(window: T, offset: number): T =>
+    ({ ...window, startSec: window.startSec + offset, endSec: window.endSec + offset });
+  const avoidWindows = parts.flatMap(({ startSec, analysis }) => analysis.avoidWindows.map(w => shift(w, startSec)));
+  const usableWindows = cleanWindows(
+    parts.flatMap(({ startSec, analysis }) => analysis.usableWindows.map(w => shift(w, startSec))),
+    avoidWindows,
+    clip.durationSec,
+  );
+  return {
+    ...first,
+    durationSec: clip.durationSec,
+    description: [...new Set(parts.map(({ analysis }) => analysis.description))].join(" "),
+    audio: {
+      kind: parts.every(({ analysis }) => analysis.audio.kind === first.audio.kind) ? first.audio.kind : "mixed",
+      summary: [...new Set(parts.map(({ analysis }) => analysis.audio.summary).filter(Boolean))].join(" "),
+    },
+    avoidWindows,
+    usableWindows,
+    moments: parts.flatMap(({ startSec, analysis }) => analysis.moments.map(moment => ({
+      ...moment, second: moment.second + startSec,
+    }))).filter(({ second }) => usableWindows.some(w => second >= w.startSec && second <= w.endSec)),
+  };
+}
+
 export async function analyzeVisuals(clips: PreparedClip[], signal?: AbortSignal): Promise<ClipAnalysis[]> {
-  if (clips.length < 3 || clips.length > 6) throw new Error("Analyze three to six video clips.");
   const controller = new AbortController();
-  const deadline = AbortSignal.timeout(90_000);
-  const combined = AbortSignal.any([controller.signal, deadline, ...(signal ? [signal] : [])]);
+  const combined = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])]);
   const output: ClipAnalysis[] = new Array(clips.length);
   let index = 0;
+  let firstFailure: { cause: unknown } | undefined;
   const consume = async () => {
-    while (index < clips.length) {
-      combined.throwIfAborted();
-      const i = index++;
-      output[i] = await analyzeClip(clips[i], combined);
+    try {
+      while (index < clips.length) {
+        combined.throwIfAborted();
+        const i = index++;
+        const { analysisParts, ...clip } = clips[i];
+        const parts = [];
+        for await (const { startSec, durationSec, video } of analysisParts()) {
+          combined.throwIfAborted();
+          parts.push({ startSec, analysis: await analyzeWindow({ ...clip, durationSec, analysisVideo: video }, combined) });
+          combined.throwIfAborted();
+        }
+        output[i] = joinClipAnalysis(clip, parts);
+      }
+    } catch (cause) {
+      firstFailure ??= { cause };
+      controller.abort();
     }
   };
-  try {
-    await Promise.all([consume(), consume()]);
-    return output;
-  } catch (error) {
-    controller.abort();
-    throw error;
-  }
+  await Promise.all([consume(), consume()]);
+  if (firstFailure) throw firstFailure.cause;
+  return output;
 }

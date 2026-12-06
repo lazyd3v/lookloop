@@ -65,7 +65,7 @@ export async function storedObjectSize(path: string): Promise<number | null> {
 }
 
 // The temporary filename is not a valid clip handle; commit only a complete file.
-export async function writeLocalUpload(path: string, body: ReadableStream<Uint8Array>, maxBytes: number) {
+export async function writeLocalUpload(path: string, body: ReadableStream<Uint8Array>) {
   localOnly();
   const file = localPath(path);
   const temp = file + '.' + randomUUID() + '.partial';
@@ -79,7 +79,6 @@ export async function writeLocalUpload(path: string, body: ReadableStream<Uint8A
         const { done, value } = await reader.read();
         if (done) break;
         total += value.length;
-        if (total > maxBytes) { await reader.cancel(); return 'too-large'; }
         await handle.writeFile(value);
       }
     } finally {

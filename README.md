@@ -1,10 +1,10 @@
 # LookLoop
 
-A private MVP for turning 3–6 clips into one 15–30 second portrait Reel. Upload MP4 or MOV (max 1 GB per clip and 1 GB combined), generate, preview, and download.
+A private studio for turning one or more MP4 or MOV clips into a portrait Reel. LookLoop does not impose a file-size, footage-duration, resolution, clip-count, or reel-length limit. Uploaded footage still needs to be decodable, and storage, compute, and request limits of the hosting and model providers still apply.
 
 ## How it works
 
-- **Next.js** hosts the upload/results UI and authenticated API. Input videos, job state, and output MP4s persist in **private Vercel Blob**. The same browser restores the selected uploads after closing or refreshing the page. If an in-progress upload was interrupted, only files that did not finish may need transferring again. Clearing the browser selection does not delete private uploads. The project remains subject to its Vercel Hobby storage and transfer quotas.
+- **Next.js** hosts the upload/results UI and authenticated API. Input videos, job state, and output MP4s persist in **private Vercel Blob**. The same browser restores the selected uploads after closing or refreshing the page. If an in-progress upload was interrupted, only files that did not finish may need transferring again. Clearing the browser selection does not delete private uploads. Vercel Blob quotas depend on the team's plan.
 - **Vercel Sandbox + FFmpeg** probes the clips, makes small analysis MP4s, then renders from the originals a 720×1280 H.264 MP4.
 - **AI SDK + Vercel AI Gateway** analyze continuous low-resolution video and source audio. **Eve** uses the observations to produce the edit and chooses a results layout. Source files and credentials are not given to the editing agent.
 - **json-render** displays the results using a validated component catalog. The video component receives its resource URL from trusted application code.
@@ -36,16 +36,13 @@ from $1.50 (input) and $7.50 (output) per million tokens. The server can set
 `google/gemini-3.1-flash-lite`, or `google/gemini-3.8-flash`. Changing
 models allows a new reel from the same uploads rather than reusing an earlier edit.
 Only the compressed analysis proxies go through
-AI Gateway; the render uses the original inputs. A reel analyzes at most
-six 120-second clips, one bounded request each, with a requested 3 fps and
-low media resolution, at most 2,700 output tokens per clip, and no SDK
-retries. Using Google's 70 video tokens per frame as an estimate, six
-maximum-length clips represent about 151,200 video tokens (about $0.23 at
-Hydrogen's listed base rate), before audio and prompt tokens. The configured
-output limit adds at most 16,200 tokens (about $0.12 at that rate) across
-six clips; this excludes Eve's separate editing call. Actual Gateway cost
-depends on routing, provider usage and audio; enforce account-wide hard
-spending limits in AI Gateway.
+AI Gateway; the render uses the original inputs. Long sources are split into
+continuous windows of up to 120 seconds for analysis, and their timestamps
+are translated back to the original clip. Each window uses a requested 3 fps
+and low media resolution, with up to 2,700 output tokens and no SDK retries.
+Cost and processing time grow with the amount of footage. Long jobs can still
+hit the current server function or sandbox timeout. Actual Gateway cost depends
+on routing, provider usage and audio, plus Eve's separate editing call.
 Warm instances reuse content-hashed analysis results for 15 minutes. Private
 Blob also caches the validated observations for seven days across workers.
 The cache does not store media, source filenames or credentials. Expired
