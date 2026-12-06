@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { prepareAnalysis } from "../lib/pipeline/analysis-proxies";
 import { stageClips, UnreadableClipError, type MediaSource } from "../lib/pipeline/staging";
 import { localVM } from "../lib/pipeline/vm/local";
-import { COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, type MediaVM } from "../lib/pipeline/vm/media-vm";
+import { appendStderr, COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, type MediaVM } from "../lib/pipeline/vm/media-vm";
 import { sandboxRunner } from "../lib/pipeline/vm/sandbox";
 
 const exec = promisify(execFile);
@@ -191,4 +191,54 @@ test("a sandbox command whose result never arrives is killed and reported as a t
   );
   await assert.rejects(run("ffmpeg", [], false, 20), CommandTimeoutError);
   assert.deepEqual(kills, ["SIGKILL", "SIGKILL"]);
+});
+
+const SECRET = "sig-6f1d0c";
+const presigned = `https://store.private.blob.vercel-storage.com/clips/a.mp4?x-vercel-signature=${SECRET}`;
+
+test("a failed sandbox command reports its exit code and the end of its stderr, without URLs", async () => {
+  const stderr = `curl: (22) ${presigned} returned 403\n[mov] sources/abc.media: Invalid data found when processing input\n`;
+  const run = sandboxRunner({
+    runCommand: (async (params: { detached?: boolean }) =>
+      params.detached
+        ? {
+            async *logs() {
+              yield { stream: "stdout", data: "out_time_us=0\n" };
+              yield { stream: "stderr", data: stderr };
+            },
+            wait: async () => ({ exitCode: 1 }),
+          }
+        : { exitCode: 2, stdout: async () => "", stderr: async () => stderr }) as never,
+  });
+  for (const [onStdout, code] of [
+    [() => {}, 1],
+    [undefined, 2],
+  ] as const) {
+    await assert.rejects(run("ffmpeg", [], false, undefined, onStdout), error => {
+      assert.ok(error instanceof CommandFailedError);
+      assert.equal(error.exitCode, code);
+      assert.match(error.message, new RegExp(`^Sandbox ffmpeg exited with code ${code}\\.`));
+      assert.match(error.message, /Invalid data found when processing input$/);
+      assert.match(error.message, /\[url\] returned 403/);
+      assert.ok(!error.message.includes(SECRET), error.message);
+      return true;
+    });
+  }
+});
+
+test("stderr kept from a long stream never leaves part of a URL behind", () => {
+  // The kept stderr (8000 chars) is cut in the middle of a presigned URL, and
+  // the rest is other URLs, so little is left once they are redacted.
+  const head = `${"x".repeat(100)} ${presigned} `;
+  const cutAt = 101 + Math.floor(presigned.length / 2);
+  const restLength = cutAt + 8000 - head.length;
+  const urls = Array.from({ length: Math.floor(restLength / 95) }, (_, i) => `https://h/${String(i).padStart(84, "p")} `);
+  const chunks = [head, ...urls, "z".repeat(restLength - urls.length * 95)];
+  assert.equal(chunks.join("").length - 8000, cutAt, "the cut falls inside the presigned URL");
+  let kept = "";
+  for (const chunk of chunks) kept = appendStderr(kept, chunk);
+  assert.ok(kept.length <= 8000);
+  const { message } = new CommandFailedError("curl", 22, kept);
+  assert.ok(!message.includes(SECRET) && !message.includes("signature"), message);
+  assert.ok(message.length < 2100);
 });

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, hashOf, type MediaVM } from "./media-vm";
+import { appendStderr, COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, hashOf, type MediaVM } from "./media-vm";
 import { validatedSource } from "./source-parts";
 
 const exec = promisify(execFile);
@@ -26,7 +26,7 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
         // A numeric code means the program ran and exited non-zero. A string code
         // (ENOENT, output too large) or a kill signal means it could not finish.
         const { code, stderr, killed } = error as { code?: unknown; stderr?: unknown; killed?: boolean };
-        if (typeof code === "number") throw new CommandFailedError(program, code, typeof stderr === "string" ? stderr.slice(-4000) : "");
+        if (typeof code === "number") throw new CommandFailedError(program, code, typeof stderr === "string" ? stderr : "");
         if (killed && code == null) throw new CommandTimeoutError(program, COMMAND_TIMEOUT_MS);
         throw error;
       }
@@ -63,7 +63,7 @@ function streamLocal(program: string, args: string[], cwd: string, onStdout: (te
       onStdout(text);
     });
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
-      stderr = (stderr + text).slice(-4000);
+      stderr = appendStderr(stderr, text);
     });
     child.on("error", error => {
       clearTimeout(timer);

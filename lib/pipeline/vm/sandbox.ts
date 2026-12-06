@@ -2,7 +2,16 @@
 // inputs from leaving it, and the per-project warm sandbox. Review together.
 import { randomUUID } from "node:crypto";
 import type { Command, CommandFinished } from "@vercel/sandbox";
-import { COMMAND_TIMEOUT_MS, CommandFailedError, CommandTimeoutError, hashOf, OVERLAY_FONT, type MediaVM } from "./media-vm";
+import {
+  appendStderr,
+  COMMAND_TIMEOUT_MS,
+  CommandFailedError,
+  CommandTimeoutError,
+  hashOf,
+  OVERLAY_FONT,
+  stderrTail,
+  type MediaVM,
+} from "./media-vm";
 import { stageSourceParts } from "./source-parts";
 
 // Only needed for local experimentation or deployments without a prepared image.
@@ -65,6 +74,7 @@ export function sandboxRunner(sandbox: Pick<SandboxInstance, "runCommand">): Run
     const started = performance.now();
     let command: Command | undefined;
     let stdout = "";
+    let stderr = "";
     let exitCode: number;
     let finished: CommandFinished | undefined;
     try {
@@ -76,7 +86,7 @@ export function sandboxRunner(sandbox: Pick<SandboxInstance, "runCommand">): Run
           if (line.stream === "stdout") {
             stdout += line.data;
             onStdout(line.data);
-          }
+          } else stderr = appendStderr(stderr, line.data);
         }
         exitCode = (await running.wait({ signal })).exitCode;
       } else {
@@ -96,9 +106,9 @@ export function sandboxRunner(sandbox: Pick<SandboxInstance, "runCommand">): Run
     }
     if (exitCode === 0) return stdout;
     if (performance.now() - started >= timeoutMs) throw new CommandTimeoutError(`Sandbox ${program}`, timeoutMs);
-    if (program === "apt-get" && finished)
-      console.error("LookLoop FFmpeg installation:", (await finished.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
-    throw new CommandFailedError(`Sandbox ${program}`, exitCode);
+    if (finished) stderr = await finished.stderr().catch(() => "");
+    if (program === "apt-get") console.error("LookLoop FFmpeg installation:", stderrTail(stderr).slice(-700));
+    throw new CommandFailedError(`Sandbox ${program}`, exitCode, stderr);
   };
 }
 

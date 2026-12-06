@@ -24,8 +24,8 @@ export type MediaVM = {
 export type ClipStream = AsyncIterable<Uint8Array>;
 
 /**
- * How long one command may run in any VM before it is killed. Far above any
- * single ffmpeg step LookLoop runs, below the 1800 s route limit.
+ * How long one command may run in any VM before it is killed: generous for a
+ * single ffmpeg step, and well inside the 1800 s route limit.
  */
 export const COMMAND_TIMEOUT_MS = 900_000;
 
@@ -36,6 +36,28 @@ export class CommandTimeoutError extends Error {
     this.name = "CommandTimeoutError";
   }
 }
+
+// Stderr kept while a command runs (bounds memory), and the part shown in an error.
+const STDERR_KEEP_CHARS = 8000;
+const STDERR_SHOWN_CHARS = 2000;
+
+/** Appends streamed stderr, keeping only the end. */
+export function appendStderr(kept: string, text: string) {
+  const all = kept + text;
+  // Drop the cut first word: it may be the end of a URL whose scheme was cut off.
+  return all.length <= STDERR_KEEP_CHARS ? all : all.slice(-STDERR_KEEP_CHARS).replace(/^\S*/, "");
+}
+
+/**
+ * The last part of a command's stderr, safe to put in an error or a log: URLs
+ * (presigned ones carry their signature in the query) become `[url]`.
+ * Redacts before cutting, so a cut can't leave the tail of a URL behind.
+ */
+export const stderrTail = (stderr: string) =>
+  stderr
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[url]")
+    .trim()
+    .slice(-STDERR_SHOWN_CHARS);
 
 /**
  * The command ran and exited with a non-zero code. Every other failure of
@@ -48,10 +70,12 @@ export class CommandFailedError extends Error {
     readonly exitCode: number,
     stderr = "",
   ) {
-    super(`${program} exited with code ${exitCode}.${stderr.trim() && ` ${stderr.trim()}`}`);
+    const tail = stderrTail(stderr);
+    super(`${program} exited with code ${exitCode}.${tail && ` ${tail}`}`);
     this.name = "CommandFailedError";
   }
 }
+
 export type MediaMode = "sandbox" | "local";
 
 export const hashOf = (value: string) => createHash("sha256").update(value).digest("hex");
