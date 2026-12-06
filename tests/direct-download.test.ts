@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { planRanges, urlLifetimeMs } from "../lib/pipeline/direct-download";
-import { stageClips, type MediaSource } from "../lib/pipeline/media";
+import { stageClips, type MediaSource } from "../lib/pipeline/staging";
 import { localVM } from "../lib/pipeline/vm/local";
 import type { MediaVM } from "../lib/pipeline/vm/media-vm";
 import { isRestrictedPolicy } from "../lib/pipeline/vm/sandbox";

@@ -1,34 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { downloadDirect, fileSizes, type DirectItem, type DirectSource } from "./direct-download";
-import { checkClips, validatePlan, type ClipMetadata, type ReelPlan, type SourceClip } from "./plan";
-import { mbPerSecond, noStageLog, timed, type StageLog } from "./timing";
+import { ffFlags, ffmpegTracked, inputFlags, parseNumber } from "./ffmpeg";
+import { validatePlan, type ClipMetadata, type ReelPlan, type SourceClip } from "./plan";
+import {
+  SOURCES_DIR,
+  stageClips,
+  stagedPath,
+  UnreadableClipError,
+  type LoadSource,
+  type MediaOptions,
+  type MediaSource,
+  type Staged,
+} from "./staging";
+import { noProgress, noStageLog, timed, type StageLog } from "./timing";
 import { openLocalVM } from "./vm/local";
-import { hashOf, OVERLAY_FONT, type ClipStream, type MediaMode, type MediaVM } from "./vm/media-vm";
+import { hashOf, OVERLAY_FONT, type MediaMode, type MediaVM } from "./vm/media-vm";
 import { openSandboxVM } from "./vm/sandbox";
 
-type LoadSource = (source: SourceClip) => Promise<ClipStream>;
-/** A source to stage. A known size lets a warm VM verify its copy and make room for it. */
-export type MediaSource = SourceClip & { size?: number };
 type Mode = MediaMode;
-/**
- * Optional human-readable progress for long media steps, with the operation's
- * overall percent done where this module knows it. Never receives media or paths.
- */
-export type MediaProgress = (step: string, percent?: number) => void;
-const noProgress: MediaProgress = () => {};
 type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
 /** `onEncoded` receives how many seconds of the window being encoded are done. */
 export type PreparedClip = ClipMetadata & { analysisParts: (onEncoded?: (seconds: number) => void) => AsyncIterable<AnalysisPart> };
-export type { DirectSource } from "./direct-download";
-export type MediaOptions = {
-  progress?: MediaProgress;
-  /** The project id: reuses its warm VM and the originals already staged there. */
-  workspace?: string;
-  /** Lets a sandbox download originals itself; `load` remains the fallback. */
-  direct?: DirectSource;
-  /** Per-stage timing log. */
-  log?: StageLog;
-};
 
 /**
  * A licensed music track to lay under a render. `data` is the audio file
@@ -66,15 +57,6 @@ export function cutKey(segments: ReelPlan["segments"], clips: SourceClip[]): str
 /** Fade-out at the end of the reel, so the music doesn't stop mid-note. */
 const MUSIC_FADE_OUT_SEC = 1.2;
 
-export class UnreadableClipError extends Error {
-  constructor(name: string) {
-    super(`“${name.replace(/[“”]/g, '"')}” couldn’t be read. Try re-exporting it as an H.264 MP4.`);
-    this.name = "UnreadableClipError";
-  }
-}
-
-// Free disk to keep beyond an incoming original, for proxies and renders.
-const DISK_HEADROOM_BYTES = 4 * 1024 ** 3;
 // Shots cut at once. Each cut is short, so per-process seek and startup time
 // dominates; overlapping them keeps the 4 vCPUs busy.
 const RENDER_CONCURRENCY = 4;
@@ -85,157 +67,6 @@ const RENDER_CONCURRENCY = 4;
  */
 async function openMediaVM(mode: Mode, workspace?: string): Promise<MediaVM> {
   return mode === "local" ? openLocalVM(workspace) : openSandboxVM(workspace);
-}
-
-const inputFlags = ["-protocol_whitelist", "file,pipe", "-f", "mov"];
-const ffFlags = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
-
-/**
- * Runs ffmpeg with machine-readable progress on stdout and reports the share
- * of `outputSec` written so far (0–1). `args` must not write to stdout.
- */
-async function ffmpegTracked(vm: MediaVM, args: string[], outputSec: number, onFraction?: (fraction: number) => void) {
-  if (!onFraction || !(outputSec > 0)) return void (await vm.run("ffmpeg", args));
-  let pending = "";
-  await vm.run("ffmpeg", ["-progress", "pipe:1", "-nostats", ...args], text => {
-    const lines = (pending + text).split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) {
-      // `out_time_us`, and `out_time_ms` despite its name, are microseconds.
-      const match = /^out_time_(?:us|ms)=(\d+)/.exec(line);
-      if (match) onFraction(Math.min(1, Number(match[1]) / 1e6 / outputSec));
-    }
-  });
-  onFraction(1);
-}
-const parseNumber = (n: unknown) => {
-  const number = Number(n);
-  return Number.isFinite(number) && number > 0 ? number : undefined;
-};
-
-// Keyed by storage path, which is unique per upload and never overwritten.
-const SOURCES_DIR = "sources";
-const sourcePath = (clip: SourceClip) => `${SOURCES_DIR}/${hashOf(clip.pathname).slice(0, 32)}.media`;
-
-type Staged = { metadata: ClipMetadata[]; paths: Map<string, string> };
-
-function stagedPath(paths: Staged["paths"], clipId: string) {
-  const path = paths.get(clipId);
-  if (!path) throw new Error(`Clip ${clipId} was not staged.`);
-  return path;
-}
-
-/** Deletes least recently used staged sources not in `keep` until `bytes` fit. */
-async function makeRoom(vm: MediaVM, bytes: number, keep: Set<string>) {
-  const available = async () => Number((await vm.run("df", ["-Pk", SOURCES_DIR])).trim().split("\n").at(-1)?.split(/\s+/)[3]) * 1024;
-  let free = await available();
-  if (!Number.isFinite(free) || free >= bytes + DISK_HEADROOM_BYTES) return;
-  const oldestFirst = (await vm.run("ls", ["-tr", SOURCES_DIR]))
-    .split("\n")
-    .filter(name => name.endsWith(".media"))
-    .map(name => `${SOURCES_DIR}/${name}`)
-    .filter(path => !keep.has(path));
-  for (const path of oldestFirst) {
-    await vm.run("rm", ["-f", "--", path]);
-    free = await available();
-    if (free >= bytes + DISK_HEADROOM_BYTES) return;
-  }
-}
-
-// Partial downloads left by an interrupted operation; never mistaken for
-// staged sources, but removed so they don't take up disk.
-const STALE_PARTIAL_MINUTES = 60;
-
-type StageOptions = Pick<MediaOptions, "progress" | "direct" | "log">;
-
-async function probeClip(vm: MediaVM, clip: MediaSource, path: string): Promise<ClipMetadata> {
-  try {
-    const probe = JSON.parse(
-      await vm.run("ffprobe", [
-        "-v",
-        "error",
-        ...inputFlags,
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,duration:format=duration",
-        "-of",
-        "json",
-        path,
-      ]),
-    ) as { streams?: Array<{ width?: number; height?: number; duration?: string }>; format?: { duration?: string } };
-    const video = probe.streams?.[0];
-    const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
-    if (!video?.width || !video?.height || !duration) throw new Error("Unsupported clip.");
-    return { id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: duration, width: video.width, height: video.height };
-  } catch {
-    throw new UnreadableClipError(clip.name);
-  }
-}
-
-/**
- * Makes each original available in the VM at a path keyed by its storage
- * path. Reuses copies whose size matches the upload. Missing clips are
- * downloaded by the VM in parallel when `direct` is given; the rest, or any
- * that fail, are relayed through this process one at a time.
- */
-export async function stageClips(
-  vm: MediaVM,
-  clips: MediaSource[],
-  load: LoadSource,
-  { progress = noProgress, direct, log = noStageLog }: StageOptions = {},
-): Promise<Staged> {
-  const start = performance.now();
-  const paths = new Map(clips.map(clip => [clip.id, sourcePath(clip)]));
-  const sources = clips.map((clip, index) => ({ clip, index, path: stagedPath(paths, clip.id) }));
-  const wanted = sources.map(({ path }) => path);
-  // One size per path, in order (-1 when missing); `fileSizes` checks the count.
-  const sizes = await fileSizes(vm, wanted, true);
-  const keep = new Set(wanted);
-  const missing: DirectItem[] = [];
-  const unsized: { clip: MediaSource; index: number; path: string }[] = [];
-  for (const { clip, index, path } of sources) {
-    const size = sizes[index] ?? -1;
-    const ready = size > 0 && (clip.size === undefined || size === clip.size);
-    if (ready) log("clip-staged", 0, { clip: index + 1, bytes: size, via: "reused" });
-    else if (clip.size !== undefined) missing.push({ clip: { ...clip, size: clip.size }, index, path });
-    else unsized.push({ clip, index, path });
-  }
-
-  if (missing.length || unsized.length) {
-    await vm
-      .run("find", [SOURCES_DIR, "-maxdepth", "1", "-name", "*.partial-*", "-mmin", `+${STALE_PARTIAL_MINUTES}`, "-delete"])
-      .catch(() => undefined);
-    // Evict before any download, for everything this operation will add.
-    await makeRoom(
-      vm,
-      missing.reduce((sum, { clip }) => sum + clip.size, 0),
-      keep,
-    );
-  }
-  const relay = direct && vm.allowEgress ? await downloadDirect(vm, missing, direct, { progress, log }) : missing;
-  for (const { clip, index, path } of [...relay, ...unsized].sort((a, b) => a.index - b.index)) {
-    progress(`Loading clip ${index + 1} of ${clips.length} into the editor`);
-    const relayStart = performance.now();
-    // Transfer and decode errors are distinct in logs.
-    await vm.writeSource(path, await load(clip));
-    const took = performance.now() - relayStart;
-    log("clip-staged", took, {
-      clip: index + 1,
-      bytes: clip.size ?? -1,
-      via: "relay",
-      ...(clip.size && { mbps: mbPerSecond(clip.size, took) }),
-    });
-  }
-
-  const metadata = await Promise.all(sources.map(({ clip, path }) => probeClip(vm, clip, path)));
-  checkClips(metadata);
-  log("sources-ready", performance.now() - start, {
-    clips: clips.length,
-    downloaded: missing.length - relay.length,
-    relayed: relay.length + unsized.length,
-  });
-  return { metadata, paths };
 }
 
 function prepareAnalysis(

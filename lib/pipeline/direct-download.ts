@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { MediaProgress } from "./media";
 import type { SourceClip } from "./plan";
-import { mbPerSecond, noStageLog, type StageLog } from "./timing";
+import { mbPerSecond, noStageLog, type MediaProgress, type StageLog } from "./timing";
 import type { MediaVM } from "./vm/media-vm";
 
 /**

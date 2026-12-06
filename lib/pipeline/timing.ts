@@ -45,3 +45,10 @@ export async function timed<T>(
 
 /** Megabytes per second, for log details. */
 export const mbPerSecond = (bytes: number, ms: number) => (ms > 0 ? bytes / 1e6 / (ms / 1000) : 0);
+
+/**
+ * Optional human-readable progress for long media steps, with the operation's
+ * overall percent done where this module knows it. Never receives media or paths.
+ */
+export type MediaProgress = (step: string, percent?: number) => void;
+export const noProgress: MediaProgress = () => {};

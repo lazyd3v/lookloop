@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { analyzeSources, cutKey, mixReel, produceReel, renderReel, UnreadableClipError } from "../lib/pipeline/media";
+import { analyzeSources, cutKey, mixReel, produceReel, renderReel } from "../lib/pipeline/media";
 import { validatePlan, type ReelPlan, type SourceClip } from "../lib/pipeline/plan";
+import { UnreadableClipError } from "../lib/pipeline/staging";
 
 const exec = promisify(execFile);
 
