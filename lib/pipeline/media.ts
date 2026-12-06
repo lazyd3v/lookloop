@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { prepareAnalysis, type PreparedClip } from "./analysis-proxies";
 import { inputFlags, parseNumber } from "./ffmpeg";
-import { validatePlan, type ReelPlan, type SourceClip } from "./plan";
+import type { ReelPlan } from "./plan";
 import { CUT_FILE, mixSoundtrack, renderStage, type RenderedReel, type Soundtrack } from "./render";
 import { SOURCES_DIR, stageClips, type LoadSource, type MediaOptions, type MediaSource } from "./staging";
 import { noProgress, noStageLog, timed, type StageLog } from "./timing";
@@ -117,19 +117,5 @@ export async function mixReel(
     progress("Adding the soundtrack", 60);
     await timed(log, "music", () => mixSoundtrack(vm, workDir, CUT_FILE, "reel.mp4", durationSec, soundtrack), { reused: true });
     return vm.read(`${workDir}/reel.mp4`);
-  });
-}
-
-// Keep media in a single short-lived sandbox instead of retransferring it between phases.
-export async function produceReel(
-  clips: SourceClip[],
-  load: LoadSource,
-  createPlan: (prepared: PreparedClip[]) => Promise<ReelPlan>,
-  mode: Mode = "sandbox",
-): Promise<{ plan: ReelPlan; video: Buffer }> {
-  return withMedia(mode, undefined, noStageLog, async (vm, workDir) => {
-    const staged = await stageClips(vm, clips, load);
-    const plan = validatePlan(await createPlan(prepareAnalysis(vm, staged, workDir)), staged.metadata);
-    return { plan, video: (await renderStage(vm, staged, workDir, plan)).video };
   });
 }

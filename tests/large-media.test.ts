@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { produceReel } from "../lib/pipeline/media";
+import { produceReel } from "./helpers/produce-reel";
 
 const exec = promisify(execFile);
 
