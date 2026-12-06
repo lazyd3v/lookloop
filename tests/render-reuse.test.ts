@@ -98,7 +98,7 @@ test("render_edit reuses a stored cut when only the music changes, without the s
     const first = await render({ title: "With music", summary: "Three shots.", segments });
     assert.equal(first.reusedCut, false);
     assert.deepEqual(await streams(first.renderId), ["audio", "video"]);
-    const { cutKey } = await import("../lib/pipeline/media");
+    const { cutKey } = await import("../lib/pipeline/render");
     const key = cutKey(
       segments.map(segment => ({ ...segment, overlay: "" })),
       [clip],

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { analyzeSources, type PreparedClip } from "../pipeline/media";
+import type { PreparedClip } from "../pipeline/analysis-proxies";
+import { analyzeSources } from "../pipeline/media";
 import type { ClipMetadata } from "../pipeline/plan";
 import { analyzeVisuals, resolveAnalysisModel, type ClipAnalysis } from "../pipeline/vision";
 import { stageLogger, timed } from "../pipeline/timing";

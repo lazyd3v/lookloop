@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { cutKey, mixReel, renderReel, type Soundtrack } from "../pipeline/media";
+import { mixReel, renderReel } from "../pipeline/media";
 import { ensureStoredTrack, readStoredTrack } from "../music/soundtrack";
 import { validatePlan, type ClipMetadata } from "../pipeline/plan";
+import { cutKey, type Soundtrack } from "../pipeline/render";
 import { cutPath, reelPath } from "../server/media-paths";
 import { readObject, writeObject } from "../server/storage";
 import { stageLogger, timed } from "../pipeline/timing";

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { get, put } from "@vercel/blob";
 import { generateText, NoObjectGeneratedError, Output } from "ai";
 import { z } from "zod";
-import type { PreparedClip } from "./media";
+import type { PreparedClip } from "./analysis-proxies";
 import type { ClipMetadata } from "./plan";
 import { cleanWindows, normalizeWindow, timeWindowSchema } from "./timeline";
 import { noStageLog, type StageLog } from "./timing";
