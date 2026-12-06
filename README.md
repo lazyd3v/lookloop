@@ -26,10 +26,13 @@ Use Node.js 24 (eve requires it) and `npm ci`. `npm run dev` starts Next.js and 
 vercel env pull   # AI Gateway credentials (VERCEL_OIDC_TOKEN) for the chat model
 LOOKLOOP_LOCAL_FFMPEG=1 LOOKLOOP_SYNTHETIC=1 npm run dev
 npm run typecheck
-npm run test:media
-npm run test:ui
+npm test          # every tests/**/*.test.ts; the media tests need ffmpeg and ffprobe on PATH
+npm run check     # typecheck, Biome (lint and format check), Knip, then the tests, as CI runs them
+npm run lint:fix  # apply Biome's formatting and safe lint fixes
 LOOKLOOP_TEST_LARGE=1 node --import tsx --test tests/large-media.test.ts
 ```
+
+`npm install` sets up a lefthook pre-commit hook that runs Biome on staged files and re-stages its fixes.
 
 Production requires a Vercel project with a private Blob store (`BLOB_READ_WRITE_TOKEN`), available Sandbox and AI Gateway quota via Vercel identity, and a strong server-only `LOOKLOOP_PASSWORD`. Never check those values into Git. Production does not allow synthetic mode.
 

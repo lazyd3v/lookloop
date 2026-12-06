@@ -12,7 +12,7 @@
     "lint:fix": "biome check --write .",
     "knip": "knip",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
-    "check": "npm run typecheck && biome ci . && knip && npm test",
+    "check": "npm run typecheck && biome ci --error-on-warnings . && knip && npm test",
     "prepare": "lefthook install"
   },
   "engines": {
