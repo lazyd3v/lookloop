@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkClips, validatePlan, type ReelPlan } from "../lib/pipeline/plan";
-import { joinClipAnalysis, mapClipAnalysis, recoverClipObservation } from "../lib/pipeline/vision";
+import { joinClipAnalysis, mapClipAnalysis, recoverClipObservation } from "../lib/pipeline/clip-analysis";
 
 const clips = ["a", "b", "c"].map(id => ({
   id,

@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { z } from "zod";
-import type { ClipAnalysis } from "../pipeline/vision";
+import type { ClipAnalysis } from "../pipeline/clip-analysis";
 import { MAX_CLIPS_PER_MESSAGE, projectPath, validClipPath, validJobId, videoExtension } from "../server/media-paths";
 import { readObject, storedObjectSize, writeObject } from "../server/storage";
 
