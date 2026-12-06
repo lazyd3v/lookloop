@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { produceReel, UnreadableClipError } from "../lib/pipeline/media";
+import { analyzeSources, produceReel, renderReel, UnreadableClipError } from "../lib/pipeline/media";
 import { validatePlan, type ReelPlan, type SourceClip } from "../lib/pipeline/plan";
 
 const exec = promisify(execFile);
@@ -127,4 +128,54 @@ test("accepts a source above the old resolution cap and identifies a genuinely u
     await assert.rejects(() => produceReel([source], load, async () => result.plan, "local"),
       (error) => error instanceof UnreadableClipError && error.message.includes(source.name));
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("a project workspace stages each original once and keeps concurrent operations apart", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lookloop-warm-"));
+  const workspace = randomUUID();
+  const workspaceDir = join(tmpdir(), "lookloop-media", createHash("sha256").update(workspace).digest("hex").slice(0, 32));
+  try {
+    const clips = ["a", "b"].map(id => ({ id, name: `${id}.mp4`, pathname: join(dir, `${id}.mp4`), size: 0 }));
+    for (const clip of clips) {
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30",
+        "-t", "4", "-c:v", "libx264", "-threads", "1", clip.pathname]);
+      clip.size = (await stat(clip.pathname)).size;
+    }
+    const loaded: string[] = [];
+    const load = async (clip: { id: string; pathname: string }) => { loaded.push(clip.id); return createReadStream(clip.pathname); };
+    const durations = (prepared: { durationSec: number }[]) => prepared.map(clip => clip.durationSec);
+
+    assert.deepEqual(await analyzeSources(clips, load, async prepared => durations(prepared), "local", undefined, workspace), [4, 4]);
+    assert.deepEqual(loaded, ["a", "b"]);
+    assert.deepEqual(await analyzeSources(clips, load, async prepared => durations(prepared), "local", undefined, workspace), [4, 4]);
+    assert.deepEqual(loaded, ["a", "b"], "a second analysis reuses the staged originals");
+
+    const plan = (overlay: string): ReelPlan => ({
+      title: "Warm", summary: "Reuses staged clips.", decisions: ["Alternate the clips."], caption: "",
+      segments: [0, 1, 2, 3].map(i => ({ clipId: clips[i % 2].id, startSec: i * 0.5, endSec: i * 0.5 + 0.5, overlay: i ? "" : overlay, reason: "Test." })),
+    });
+    const [first, second] = await Promise.all([
+      renderReel(clips, plan("First"), load, "local", undefined, workspace),
+      renderReel(clips, plan("Second"), load, "local", undefined, workspace),
+    ]);
+    assert.deepEqual(loaded, ["a", "b"], "renders reuse the staged originals");
+    for (const video of [first, second]) {
+      const output = join(dir, "reel.mp4");
+      await writeFile(output, video);
+      const duration = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", output]);
+      assert.ok(Math.abs(Number(duration.stdout.trim()) - 2) < 0.05);
+    }
+    assert.notDeepEqual(first, second, "each render used its own overlay files");
+    assert.deepEqual((await readdir(workspaceDir)).sort(), ["sources"], "work directories are removed");
+
+    // A staged copy that does not match the upload size is replaced.
+    const [aSource] = (await readdir(join(workspaceDir, "sources"))).filter(name => name.endsWith(".media"))
+      .map(name => join(workspaceDir, "sources", name));
+    await writeFile(aSource, "truncated");
+    await analyzeSources(clips, load, async prepared => durations(prepared), "local", undefined, workspace);
+    assert.equal(loaded.length, 3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(workspaceDir, { recursive: true, force: true });
+  }
 });

@@ -118,7 +118,7 @@ export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }:
         if (synthetic) return prepared.map(syntheticAnalysis);
         report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
         return analyzeVisuals(prepared, abortSignal);
-      }, mode, report);
+      }, mode, report, projectId);
     });
     const fresh = await requireProject(projectId);
     for (const analysis of analyses) {
@@ -154,13 +154,14 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   if (missing.length) throw new Error(`Analyze these clips with analyze_footage first: ${[...new Set(missing)].join(", ")}.`);
   const constraints = Object.values(project.analysis).map(a => ({ clipId: a.clipId, usableWindows: a.usableWindows, avoidWindows: a.avoidWindows }));
   const plan = validatePlan({ ...input, caption: input.caption ?? "", decisions: input.decisions ?? [] }, metadata, constraints);
-  const used = metadata.filter(clip => plan.segments.some(s => s.clipId === clip.id));
+  // Project clips carry their upload size, which lets the warm VM verify its staged copies.
+  const used = project.clips.filter(clip => plan.segments.some(s => s.clipId === clip.id));
   const { mode } = mediaMode();
   const renderId = randomUUID();
   const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
   yield* withProgress(async report => {
     abortSignal?.throwIfAborted();
-    const bytes = await renderReel(used, plan, loadSource, mode, report);
+    const bytes = await renderReel(used, plan, loadSource, mode, report, projectId);
     report("Saving the render");
     await writeObject(reelPath(renderId), bytes, "video/mp4");
   });
