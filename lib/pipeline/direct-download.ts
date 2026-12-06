@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { MediaProgress, MediaVM } from "./media";
+import type { MediaProgress } from "./media";
 import type { SourceClip } from "./plan";
 import { mbPerSecond, noStageLog, type StageLog } from "./timing";
+import type { MediaVM } from "./vm/media-vm";
 
 /**
  * Lets the media VM download originals itself instead of having the server

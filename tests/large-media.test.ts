@@ -77,7 +77,7 @@ test("streams a synthetic MOV over 5 GB, then renders a vertical reel", {
 });
 
 test("stages bounded chunks in source order despite out-of-order uploads", async () => {
-  const { stageSourceParts } = await import("../lib/pipeline/media");
+  const { stageSourceParts } = await import("../lib/pipeline/vm/source-parts");
   const { createHash } = await import("node:crypto");
   const originals = createHash("sha256");
   const staged = createHash("sha256");

@@ -1,7 +1,8 @@
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
-import type { DirectSource, MediaMode } from "../pipeline/media";
+import type { DirectSource } from "../pipeline/media";
 import type { SourceClip } from "../pipeline/plan";
+import type { MediaMode } from "../pipeline/vm/media-vm";
 import { presignedReadUrl, streamObject, usesBlob } from "../server/storage";
 import { loadProject, type Project } from "./project";
 
