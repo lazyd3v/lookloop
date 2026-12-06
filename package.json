@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:media": "node --import tsx --test tests/media.test.ts tests/large-media.test.ts tests/timeline.test.ts",
+    "test:media": "node --import tsx --test tests/media.test.ts tests/large-media.test.ts tests/timeline.test.ts tests/direct-download.test.ts",
     "test:ui": "node --import tsx --test tests/clip-draft.test.ts tests/tool-progress.test.ts"
   },
   "engines": {

@@ -7,10 +7,12 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { downloadDirect, fileSizes, type DirectItem, type DirectSource } from "./direct-download";
 import {
   checkClips, validatePlan,
   type ClipMetadata, type ReelPlan, type SourceClip,
 } from "./plan";
+import { mbPerSecond, noStageLog, timed, type StageLog } from "./timing";
 
 const exec = promisify(execFile);
 const OVERLAY_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
@@ -25,7 +27,9 @@ const APT_LIMITS = [
 ];
 
 
-type MediaVM = {
+export type MediaVM = {
+  /** For timing logs: a project's reused sandbox, a single-use sandbox, or a local directory. */
+  kind: "warm" | "one-shot" | "local";
   run: (program: string, args: string[]) => Promise<string>;
   read: (file: string) => Promise<Buffer>;
   write: (file: string, data: Buffer) => Promise<void>;
@@ -33,6 +37,11 @@ type MediaVM = {
   writeSource: (file: string, source: ClipStream) => Promise<void>;
   /** Ends this use of the VM: stops a one-shot VM, keeps a project's warm VM alive. */
   release: () => Promise<void>;
+  /**
+   * Restricts egress to exactly these hosts so the VM can download originals
+   * itself. Absent where direct downloads are unsupported (local mode).
+   */
+  allowEgress?: (hosts: string[]) => Promise<void>;
 };
 type ClipStream = AsyncIterable<Uint8Array>;
 type LoadSource = (source: SourceClip) => Promise<ClipStream>;
@@ -45,6 +54,16 @@ export type MediaProgress = (step: string) => void;
 const noProgress: MediaProgress = () => {};
 export type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
 export type PreparedClip = ClipMetadata & { analysisParts: () => AsyncIterable<AnalysisPart> };
+export type { DirectSource } from "./direct-download";
+export type MediaOptions = {
+  progress?: MediaProgress;
+  /** The project id: reuses its warm VM and the originals already staged there. */
+  workspace?: string;
+  /** Lets a sandbox download originals itself; `load` remains the fallback. */
+  direct?: DirectSource;
+  /** Per-stage timing log. */
+  log?: StageLog;
+};
 
 export class UnreadableClipError extends Error {
   constructor(name: string) {
@@ -60,8 +79,9 @@ export class MediaSetupError extends Error {
   }
 }
 
-// Sandbox file uploads accept byte arrays only. Use fixed chunks, not a full source
-// in memory, and let the control plane carry bytes without giving the VM Blob access.
+// The relay path (fallback and local mode). Sandbox file uploads accept byte arrays
+// only: use fixed chunks, not a full source in memory. The control plane carries the
+// bytes, so this path needs no egress at all.
 const PART_BYTES = 16 * 1024 * 1024;
 const UPLOAD_CONCURRENCY = 4;
 
@@ -133,8 +153,11 @@ const RENDER_CONCURRENCY = 4;
 
 const hashOf = (value: string) => createHash("sha256").update(value).digest("hex");
 
-function localVM(dir: string, keep: boolean): MediaVM {
+/** A local directory as the media VM. `allowEgress` exists only when given (tests). */
+export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string[]) => Promise<void>): MediaVM {
   return {
+    kind: "local",
+    ...(allowEgress && { allowEgress }),
     async run(program, args) {
       return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
     },
@@ -177,9 +200,33 @@ const checkTools = (run: RunInSandbox) => Promise.all([
   run("test", ["-r", OVERLAY_FONT], false, 5_000),
 ]);
 
-function sandboxVM(sandbox: SandboxInstance, run: RunInSandbox, release: () => Promise<void>): MediaVM {
+type SandboxPolicy = SandboxInstance["networkPolicy"];
+/**
+ * The only policies LookLoop leaves on a media sandbox: no egress, or a plain
+ * list of exact hosts (the Blob store, set for direct downloads). No wildcards,
+ * subnets or per-host rules.
+ */
+export function isRestrictedPolicy(policy: SandboxPolicy | unknown): boolean {
+  if (policy === "deny-all") return true;
+  if (!policy || typeof policy !== "object") return false;
+  const entries = Object.entries(policy).filter(([, value]) => value !== undefined);
+  const allow = (policy as { allow?: unknown }).allow;
+  return entries.length === 1 && entries[0][0] === "allow" && Array.isArray(allow) &&
+    allow.every(host => typeof host === "string" && /^[a-z0-9.-]+$/i.test(host));
+}
+
+function sandboxVM(sandbox: SandboxInstance, run: RunInSandbox, release: () => Promise<void>, kind: "warm" | "one-shot"): MediaVM {
   return {
+    kind,
     run,
+    async allowEgress(hosts) {
+      const allow = [...new Set(hosts)].sort();
+      if (!allow.length || !allow.every(host => /^[a-z0-9.-]+$/i.test(host))) throw new Error("Invalid egress host.");
+      const current = sandbox.networkPolicy as { allow?: unknown } | string | undefined;
+      const currentAllow = typeof current === "object" && Array.isArray(current.allow) ? [...current.allow].sort() : undefined;
+      if (isRestrictedPolicy(current) && JSON.stringify(currentAllow) === JSON.stringify(allow)) return;
+      await sandbox.update({ networkPolicy: { allow } }, { signal: AbortSignal.timeout(10_000) });
+    },
     async read(file) {
       const data = await sandbox.readFileToBuffer({ path: file });
       if (!data) throw new Error(`Sandbox did not generate ${file}.`);
@@ -202,7 +249,10 @@ function sandboxVM(sandbox: SandboxInstance, run: RunInSandbox, release: () => P
   };
 }
 
-/** A fresh sandbox for a single operation, stopped when it ends. */
+/**
+ * A fresh sandbox for a single operation, stopped when it ends. It starts
+ * with no egress; direct downloads later allow only the Blob store's host.
+ */
 async function oneShotSandbox(snapshotId: string | undefined): Promise<MediaVM> {
   const { APIError, Sandbox } = await import("@vercel/sandbox");
   const vmOptions = {
@@ -251,13 +301,15 @@ async function oneShotSandbox(snapshotId: string | undefined): Promise<MediaVM> 
     await sandbox.stop({ signal: AbortSignal.timeout(8_000) }).catch(() => undefined);
     throw new MediaSetupError(cause);
   }
-  return sandboxVM(sandbox, run, async () => { await sandbox.stop(); });
+  return sandboxVM(sandbox, run, async () => { await sandbox.stop(); }, "one-shot");
 }
 
 /**
  * The project's named sandbox, booted from the FFmpeg snapshot with no
- * egress. It outlives each operation by KEEP_WARM_MS. A stopped one resumes
- * on its next command with a fresh disk, so callers re-check staged files.
+ * egress. Direct downloads later allow only the Blob store's host, and that
+ * stays the only reachable destination. It outlives each operation by
+ * KEEP_WARM_MS. A stopped one resumes on its next command with a fresh disk,
+ * so callers re-check staged files.
  */
 async function warmSandbox(workspace: string, snapshotId: string): Promise<MediaVM> {
   const { Sandbox } = await import("@vercel/sandbox");
@@ -273,8 +325,9 @@ async function warmSandbox(workspace: string, snapshotId: string): Promise<Media
     // Another worker may have created it between our lookup and create.
     sandbox = await Sandbox.get({ name, signal: signal() });
   }
-  // Inputs are private: never stage them in a sandbox that has egress.
-  if (sandbox.networkPolicy !== "deny-all") {
+  // Inputs are private: egress may only be none or the Blob store's host.
+  // Anything else (e.g. from an older version) is reset to none.
+  if (!isRestrictedPolicy(sandbox.networkPolicy)) {
     await sandbox.update({ networkPolicy: "deny-all" }, { signal: AbortSignal.timeout(10_000) });
   }
   const run = sandboxRunner(sandbox);
@@ -306,7 +359,7 @@ async function warmSandbox(workspace: string, snapshotId: string): Promise<Media
     clearInterval(timer);
     // Restart the idle window from the end of this operation.
     await keepAlive().catch(() => undefined);
-  });
+  }, "warm");
 }
 
 /**
@@ -348,16 +401,6 @@ const sourcePath = (clip: SourceClip) => `${SOURCES_DIR}/${hashOf(clip.pathname)
 
 type Staged = { metadata: ClipMetadata[]; paths: Map<string, string> };
 
-/** Sizes of files in the VM, -1 for missing. Marks found ones as recently used. */
-async function stagedSizes(vm: MediaVM, paths: string[]): Promise<number[]> {
-  const out = await vm.run("sh", ["-c",
-    'for f in "$@"; do if [ -f "$f" ]; then wc -c < "$f" | tr -d " "; touch -c -- "$f"; else echo -1; fi; done',
-    "sizes", ...paths]);
-  const sizes = out.trim().split("\n").map(Number);
-  if (sizes.length !== paths.length || sizes.some(n => !Number.isFinite(n))) throw new Error("Could not inspect staged sources.");
-  return sizes;
-}
-
 /** Deletes least recently used staged sources not in `keep` until `bytes` fit. */
 async function makeRoom(vm: MediaVM, bytes: number, keep: Set<string>) {
   const available = async () => Number((await vm.run("df", ["-Pk", SOURCES_DIR])).trim().split("\n").at(-1)?.split(/\s+/)[3]) * 1024;
@@ -372,39 +415,71 @@ async function makeRoom(vm: MediaVM, bytes: number, keep: Set<string>) {
   }
 }
 
-async function stageClips(vm: MediaVM, clips: MediaSource[], load: LoadSource, progress = noProgress): Promise<Staged> {
+// Partial downloads left by an interrupted operation; never mistaken for
+// staged sources, but removed so they don't take up disk.
+const STALE_PARTIAL_MINUTES = 60;
+
+type StageOptions = Pick<MediaOptions, "progress" | "direct" | "log">;
+
+async function probeClip(vm: MediaVM, clip: MediaSource, path: string): Promise<ClipMetadata> {
+  try {
+    const probe = JSON.parse(await vm.run("ffprobe", [
+      "-v", "error", ...inputFlags, "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,duration:format=duration", "-of", "json", path,
+    ])) as { streams?: Array<{width?: number; height?: number; duration?: string}>; format?: {duration?:string} };
+    const video = probe.streams?.[0];
+    const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
+    if (!video?.width || !video?.height || !duration) throw new Error("Unsupported clip.");
+    return { id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: duration, width: video.width, height: video.height };
+  } catch {
+    throw new UnreadableClipError(clip.name);
+  }
+}
+
+/**
+ * Makes each original available in the VM at a path keyed by its storage
+ * path. Reuses copies whose size matches the upload. Missing clips are
+ * downloaded by the VM in parallel when `direct` is given; the rest, or any
+ * that fail, are relayed through this process one at a time.
+ */
+export async function stageClips(vm: MediaVM, clips: MediaSource[], load: LoadSource,
+  { progress = noProgress, direct, log = noStageLog }: StageOptions = {}): Promise<Staged> {
+  const start = performance.now();
   const paths = new Map(clips.map(clip => [clip.id, sourcePath(clip)]));
   const wanted = clips.map(clip => paths.get(clip.id)!);
-  const sizes = await stagedSizes(vm, wanted);
+  const sizes = await fileSizes(vm, wanted, true);
   const keep = new Set(wanted);
-  const metadata: ClipMetadata[] = [];
-  for (const [i, clip] of clips.entries()) {
-    const path = wanted[i];
-    const ready = sizes[i] > 0 && (clip.size === undefined || sizes[i] === clip.size);
-    if (!ready) {
-      progress(`Loading clip ${i + 1} of ${clips.length} into the editor`);
-      if (clip.size !== undefined) await makeRoom(vm, clip.size, keep);
-      // Transfer and decode errors are distinct in logs.
-      await vm.writeSource(path, await load(clip));
-    }
-    try {
-      const probe = JSON.parse(await vm.run("ffprobe", [
-        "-v", "error", ...inputFlags, "-select_streams", "v:0",
-        "-show_entries", "stream=width,height,duration:format=duration", "-of", "json", path,
-      ])) as { streams?: Array<{width?: number; height?: number; duration?: string}>; format?: {duration?:string} };
-      const video = probe.streams?.[0];
-      const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
-      if (!video?.width || !video?.height || !duration) throw new Error("Unsupported clip.");
-      metadata.push({ id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: duration, width: video.width, height: video.height });
-    } catch {
-      throw new UnreadableClipError(clip.name);
-    }
+  const missing: DirectItem[] = [];
+  const unsized: { clip: MediaSource; index: number; path: string }[] = [];
+  clips.forEach((clip, index) => {
+    const ready = sizes[index] > 0 && (clip.size === undefined || sizes[index] === clip.size);
+    if (ready) log("clip-staged", 0, { clip: index + 1, bytes: sizes[index], via: "reused" });
+    else if (clip.size !== undefined) missing.push({ clip: { ...clip, size: clip.size }, index, path: wanted[index] });
+    else unsized.push({ clip, index, path: wanted[index] });
+  });
+
+  if (missing.length || unsized.length) {
+    await vm.run("find", [SOURCES_DIR, "-maxdepth", "1", "-name", "*.partial-*", "-mmin", `+${STALE_PARTIAL_MINUTES}`, "-delete"]).catch(() => undefined);
+    // Evict before any download, for everything this operation will add.
+    await makeRoom(vm, missing.reduce((sum, { clip }) => sum + clip.size, 0), keep);
   }
+  const relay = direct && vm.allowEgress ? await downloadDirect(vm, missing, direct, { progress, log }) : missing;
+  for (const { clip, index, path } of [...relay, ...unsized].sort((a, b) => a.index - b.index)) {
+    progress(`Loading clip ${index + 1} of ${clips.length} into the editor`);
+    const relayStart = performance.now();
+    // Transfer and decode errors are distinct in logs.
+    await vm.writeSource(path, await load(clip));
+    const took = performance.now() - relayStart;
+    log("clip-staged", took, { clip: index + 1, bytes: clip.size ?? -1, via: "relay", ...(clip.size && { mbps: mbPerSecond(clip.size, took) }) });
+  }
+
+  const metadata = await Promise.all(clips.map((clip, i) => probeClip(vm, clip, wanted[i])));
   checkClips(metadata);
+  log("sources-ready", performance.now() - start, { clips: clips.length, downloaded: missing.length - relay.length, relayed: relay.length + unsized.length });
   return { metadata, paths };
 }
 
-function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: string, progress = noProgress): PreparedClip[] {
+function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: string, progress = noProgress, log = noStageLog): PreparedClip[] {
   // Split long sources into equally sized continuous windows so no short tail
   // is lost. Produce proxies on demand to bound memory, not source duration.
   return metadata.map((clip, i) => ({
@@ -419,6 +494,7 @@ function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: stri
           ? `Making an analysis proxy for clip ${i + 1} of ${metadata.length}`
           : `Making an analysis proxy for clip ${i + 1} of ${metadata.length} (part ${part + 1} of ${windows})`);
         try {
+          const proxyStart = performance.now();
           await vm.run("ffmpeg", [
             ...ffFlags, "-ss", startSec.toFixed(6), "-threads", "0", ...inputFlags, "-i", paths.get(clip.id)!,
             "-t", durationSec.toFixed(6), "-map", "0:v:0", "-map", "0:a:0?",
@@ -430,6 +506,7 @@ function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: stri
           ]);
           const video = await vm.read(out);
           await vm.run("rm", ["--", out]);
+          log("proxy-encoded", performance.now() - proxyStart, { clip: i + 1, part: part + 1, parts: windows, bytes: video.length });
           yield { startSec, durationSec, video };
         } catch {
           throw new UnreadableClipError(clip.name);
@@ -454,7 +531,7 @@ async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promi
   if (failure) throw failure.cause;
 }
 
-async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress): Promise<Buffer> {
+async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress, log = noStageLog): Promise<Buffer> {
   const validated = validatePlan(plan, metadata);
   // Frame counts come from the running timeline position, so each shot ends on
   // the right frame of the whole reel. Compute them all before cutting in parallel.
@@ -484,28 +561,33 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
       // No model text is interpolated into a command or interpreted as drawtext directives.
       filter.push(`drawtext=fontfile=${OVERLAY_FONT}:textfile=${overlayFile}:expansion=none:fontsize=${Math.min(32, Math.floor(625 / Math.max(1, text.length * 0.95)))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=h*0.78`);
     }
+    const cutStart = performance.now();
     await vm.run("ffmpeg", [
       ...ffFlags, "-ss", segment.startSec.toFixed(3), "-threads", "0", ...inputFlags, "-i", paths.get(segment.clipId)!,
       "-frames:v", String(frames), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
       "-filter_threads", "1", "-vf", filter.join(","), "-c:v", "libx264", "-threads", "2",
       "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", `${workDir}/${file}`,
     ]);
+    log("shot-cut", performance.now() - cutStart, { shot: i + 1, shots: total, frames });
     cut++;
     if (cut < total) progress(`Cut ${cut} of ${total} shots`);
   });
   progress("Joining shots into the final MP4");
   // Entries resolve relative to the list file, inside the work directory.
   await vm.write(`${workDir}/concat.txt`, Buffer.from(shots.map(({ file }) => `file '${file}'\n`).join("")));
-  await vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/reel.mp4`]);
-  return vm.read(`${workDir}/reel.mp4`);
+  return timed(log, "join", async () => {
+    await vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/reel.mp4`]);
+    return vm.read(`${workDir}/reel.mp4`);
+  }, video => ({ shots: total, bytes: video.length }));
 }
 
 /**
  * Runs one operation in its own work directory, so operations sharing a warm
  * VM never touch each other's files. Staged originals live outside it.
  */
-async function withMedia<T>(mode: Mode, workspace: string | undefined, fn: (vm: MediaVM, workDir: string) => Promise<T>): Promise<T> {
-  const vm = await openMediaVM(mode, workspace);
+async function withMedia<T>(mode: Mode, workspace: string | undefined, log: StageLog,
+  fn: (vm: MediaVM, workDir: string) => Promise<T>): Promise<T> {
+  const vm = await timed(log, "sandbox-ready", () => openMediaVM(mode, workspace), vm => ({ kind: vm.kind }));
   const workDir = `work-${randomUUID()}`;
   try {
     await vm.run("mkdir", ["-p", SOURCES_DIR, workDir]);
@@ -519,24 +601,23 @@ async function withMedia<T>(mode: Mode, workspace: string | undefined, fn: (vm: 
 /**
  * Stages the sources once and keeps the media VM alive while `analyze` pulls
  * analysis proxies on demand (long clips are split into windows lazily).
- * Pass the project id as `workspace` to reuse its warm VM and staged originals.
  */
 export async function analyzeSources<T>(
   clips: MediaSource[], load: LoadSource, analyze: (prepared: PreparedClip[]) => Promise<T>,
-  mode: Mode = "sandbox", progress = noProgress, workspace?: string,
+  mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog }: MediaOptions = {},
 ): Promise<T> {
   progress("Starting the video processor");
-  return withMedia(mode, workspace, async (vm, workDir) =>
-    analyze(prepareAnalysis(vm, await stageClips(vm, clips, load, progress), workDir, progress)));
+  return withMedia(mode, workspace, log, async (vm, workDir) =>
+    analyze(prepareAnalysis(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, progress, log)));
 }
 
 export async function renderReel(
   clips: MediaSource[], plan: ReelPlan, load: LoadSource,
-  mode: Mode = "sandbox", progress = noProgress, workspace?: string,
+  mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog }: MediaOptions = {},
 ): Promise<Buffer> {
   progress("Starting the video processor");
-  return withMedia(mode, workspace, async (vm, workDir) =>
-    renderStage(vm, await stageClips(vm, clips, load, progress), workDir, plan, progress));
+  return withMedia(mode, workspace, log, async (vm, workDir) =>
+    renderStage(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, plan, progress, log));
 }
 
 // Keep media in a single short-lived sandbox instead of retransferring it between phases.
@@ -546,7 +627,7 @@ export async function produceReel(
   createPlan: (prepared: PreparedClip[]) => Promise<ReelPlan>,
   mode: Mode = "sandbox",
 ): Promise<{ plan: ReelPlan; video: Buffer }> {
-  return withMedia(mode, undefined, async (vm, workDir) => {
+  return withMedia(mode, undefined, noStageLog, async (vm, workDir) => {
     const staged = await stageClips(vm, clips, load);
     const plan = validatePlan(await createPlan(prepareAnalysis(vm, staged, workDir)), staged.metadata);
     return { plan, video: await renderStage(vm, staged, workDir, plan) };

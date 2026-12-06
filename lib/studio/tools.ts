@@ -2,19 +2,26 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { z } from "zod";
-import { analyzeSources, renderReel, type MediaMode } from "../pipeline/media";
+import { analyzeSources, renderReel, type DirectSource, type MediaMode } from "../pipeline/media";
 import { validatePlan, type ClipMetadata, type SourceClip } from "../pipeline/plan";
 import { analyzeVisuals, resolveAnalysisModel, type ClipAnalysis } from "../pipeline/vision";
 import { reelPath } from "../server/media-paths";
-import { streamObject, writeObject } from "../server/storage";
+import { presignedReadUrl, streamObject, usesBlob, writeObject } from "../server/storage";
+import { stageLogger, timed } from "../pipeline/timing";
 import { loadProject, saveProject, type Project } from "./project";
 
 /** Progress snapshot a tool yields while it works. Only the final yield reaches the model. */
 export type ToolProgress = { status: "running"; step: string };
 
-function mediaMode(): { mode: MediaMode; synthetic: boolean } {
+function mediaMode(): { mode: MediaMode; synthetic: boolean; direct?: DirectSource } {
   const local = process.env.VERCEL !== "1" && process.env.LOOKLOOP_LOCAL_FFMPEG === "1";
-  return { mode: local ? "local" : "sandbox", synthetic: local && process.env.LOOKLOOP_SYNTHETIC === "1" };
+  return {
+    mode: local ? "local" : "sandbox",
+    synthetic: local && process.env.LOOKLOOP_SYNTHETIC === "1",
+    // The sandbox downloads originals itself with per-file presigned URLs;
+    // `loadSource` relays them through this function if that fails.
+    ...(!local && usesBlob() && { direct: { presign: (clip, validForMs) => presignedReadUrl(clip.pathname, validForMs) } }),
+  };
 }
 
 async function loadSource(clip: SourceClip) {
@@ -110,22 +117,27 @@ export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }:
   const unknown = (clipIds ?? []).filter(id => !project.clips.some(clip => clip.id === id));
   if (unknown.length) throw new Error(`Unknown clipIds: ${unknown.join(", ")}. Use the ids from the project state.`);
   if (wanted.length) {
-    const { mode, synthetic } = mediaMode();
+    const { mode, synthetic, direct } = mediaMode();
     const model = resolveAnalysisModel();
+    const log = stageLogger("analyze");
+    const started = performance.now();
     const analyses = yield* withProgress(async report => {
       return analyzeSources(wanted, loadSource, async prepared => {
         if (synthetic) return prepared.map(syntheticAnalysis);
         report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
-        return analyzeVisuals(prepared, abortSignal);
-      }, mode, report, projectId);
+        return analyzeVisuals(prepared, abortSignal, log);
+      }, mode, { progress: report, workspace: projectId, direct, log });
     });
-    const fresh = await requireProject(projectId);
-    for (const analysis of analyses) {
-      const clip = fresh.clips.find(c => c.id === analysis.clipId);
-      if (clip) fresh.analysis[clip.id] = { ...analysis, name: clip.name, model: synthetic ? "synthetic" : model };
-    }
-    await saveProject(fresh);
-    project.analysis = fresh.analysis;
+    await timed(log, "save", async () => {
+      const fresh = await requireProject(projectId);
+      for (const analysis of analyses) {
+        const clip = fresh.clips.find(c => c.id === analysis.clipId);
+        if (clip) fresh.analysis[clip.id] = { ...analysis, name: clip.name, model: synthetic ? "synthetic" : model };
+      }
+      await saveProject(fresh);
+      project.analysis = fresh.analysis;
+    });
+    log("done", performance.now() - started, { clips: wanted.length });
   }
   yield {
     status: "done" as const,
@@ -159,15 +171,18 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   }, metadata, constraints);
   // Project clips carry their upload size, which lets the warm VM verify its staged copies.
   const used = project.clips.filter(clip => plan.segments.some(s => s.clipId === clip.id));
-  const { mode } = mediaMode();
+  const { mode, direct } = mediaMode();
+  const log = stageLogger("render");
+  const started = performance.now();
   const renderId = randomUUID();
   const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
   yield* withProgress(async report => {
     abortSignal?.throwIfAborted();
-    const bytes = await renderReel(used, plan, loadSource, mode, report, projectId);
+    const bytes = await renderReel(used, plan, loadSource, mode, { progress: report, workspace: projectId, direct, log });
     report("Saving the render");
-    await writeObject(reelPath(renderId), bytes, "video/mp4");
+    await timed(log, "save", () => writeObject(reelPath(renderId), bytes, "video/mp4"), { bytes: bytes.length });
   });
+  log("done", performance.now() - started, { shots: plan.segments.length, clips: used.length });
   const fresh = await requireProject(projectId);
   fresh.renders.push({
     id: renderId, title: plan.title, summary: plan.summary, caption: plan.caption,

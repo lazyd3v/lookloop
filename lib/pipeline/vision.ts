@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { PreparedClip } from "./media";
 import type { ClipMetadata } from "./plan";
 import { cleanWindows, normalizeWindow, timeWindowSchema } from "./timeline";
+import { noStageLog, type StageLog } from "./timing";
 
 export const ANALYSIS_MODEL = "google/gemini-4-hydrogen";
 const supportedModels = [ANALYSIS_MODEL, "google/gemini-3-flash", "google/gemini-3.1-flash-lite", "google/gemini-3.8-flash"] as const;
@@ -154,7 +155,9 @@ export function mapClipAnalysis(raw: unknown, clip: ClipMetadata): ClipAnalysis 
   };
 }
 
-async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, signal: AbortSignal): Promise<ClipAnalysis> {
+type WindowResult = { analysis: ClipAnalysis; cache: "memory" | "blob" | "none" };
+
+async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, signal: AbortSignal): Promise<WindowResult> {
   if (!clip.analysisVideo.length || clip.analysisVideo.length > MAX_PROXY_BYTES) {
     throw new Error("The compressed video proxy exceeds the analysis input limit.");
   }
@@ -167,13 +170,13 @@ async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, sig
   if (hit && hit.expires > Date.now()) {
     cached.delete(key);
     cached.set(key, hit);
-    return mapClipAnalysis(hit.output, clip);
+    return { analysis: mapClipAnalysis(hit.output, clip), cache: "memory" };
   }
   cached.delete(key);
   const blob = await readCachedBlob(key, signal);
   if (blob) {
     remember(key, blob.output, Math.min(blob.expires, Date.now() + CACHE_TTL));
-    return mapClipAnalysis(blob.output, clip);
+    return { analysis: mapClipAnalysis(blob.output, clip), cache: "blob" };
   }
   signal.throwIfAborted();
 
@@ -216,7 +219,7 @@ async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, sig
   const result = mapClipAnalysis(output, clip);
   remember(key, output);
   await saveCachedBlob(key, output, signal);
-  return result;
+  return { analysis: result, cache: "none" };
 }
 
 export function joinClipAnalysis(clip: ClipMetadata, parts: { startSec: number; analysis: ClipAnalysis }[]): ClipAnalysis {
@@ -247,7 +250,8 @@ export function joinClipAnalysis(clip: ClipMetadata, parts: { startSec: number; 
   };
 }
 
-export async function analyzeVisuals(clips: PreparedClip[], signal?: AbortSignal): Promise<ClipAnalysis[]> {
+/** `log` records each analysis call: clip, window, duration, and whether a cache answered it. */
+export async function analyzeVisuals(clips: PreparedClip[], signal?: AbortSignal, log: StageLog = noStageLog): Promise<ClipAnalysis[]> {
   const controller = new AbortController();
   const combined = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])]);
   const output: ClipAnalysis[] = new Array(clips.length);
@@ -262,7 +266,10 @@ export async function analyzeVisuals(clips: PreparedClip[], signal?: AbortSignal
         const parts = [];
         for await (const { startSec, durationSec, video } of analysisParts()) {
           combined.throwIfAborted();
-          parts.push({ startSec, analysis: await analyzeWindow({ ...clip, durationSec, analysisVideo: video }, combined) });
+          const callStart = performance.now();
+          const { analysis, cache } = await analyzeWindow({ ...clip, durationSec, analysisVideo: video }, combined);
+          log("analysis-call", performance.now() - callStart, { clip: i + 1, part: parts.length + 1, proxyBytes: video.length, cache });
+          parts.push({ startSec, analysis });
           combined.throwIfAborted();
         }
         output[i] = joinClipAnalysis(clip, parts);

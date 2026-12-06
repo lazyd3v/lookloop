@@ -1,4 +1,4 @@
-import { BlobNotFoundError, get, head, put } from '@vercel/blob';
+import { BlobNotFoundError, get, head, issueSignedToken, presignUrl, put } from '@vercel/blob';
 import { link, mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -54,6 +54,19 @@ export async function streamObject(path: string, range?: string) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw err;
   }
+}
+
+/**
+ * A read-only URL for one private blob that expires after `validForMs`. The
+ * delegation behind it is scoped to this pathname and to `get` only, so it
+ * can't read other blobs or write. Treat the URL as a secret: never log it.
+ */
+export async function presignedReadUrl(path: string, validForMs: number): Promise<string> {
+  if (!usesBlob()) throw new Error('Presigned URLs need Blob storage.');
+  const validUntil = Date.now() + validForMs;
+  const token = await issueSignedToken({ pathname: path, operations: ['get'], validUntil });
+  const { presignedUrl } = await presignUrl(token, { operation: 'get', pathname: path, validUntil, access: 'private' });
+  return presignedUrl;
 }
 
 export async function storedObjectSize(path: string): Promise<number | null> {

@@ -145,9 +145,9 @@ test("a project workspace stages each original once and keeps concurrent operati
     const load = async (clip: { id: string; pathname: string }) => { loaded.push(clip.id); return createReadStream(clip.pathname); };
     const durations = (prepared: { durationSec: number }[]) => prepared.map(clip => clip.durationSec);
 
-    assert.deepEqual(await analyzeSources(clips, load, async prepared => durations(prepared), "local", undefined, workspace), [4, 4]);
+    assert.deepEqual(await analyzeSources(clips, load, async prepared => durations(prepared), "local", { workspace }), [4, 4]);
     assert.deepEqual(loaded, ["a", "b"]);
-    assert.deepEqual(await analyzeSources(clips, load, async prepared => durations(prepared), "local", undefined, workspace), [4, 4]);
+    assert.deepEqual(await analyzeSources(clips, load, async prepared => durations(prepared), "local", { workspace }), [4, 4]);
     assert.deepEqual(loaded, ["a", "b"], "a second analysis reuses the staged originals");
 
     const plan = (overlay: string): ReelPlan => ({
@@ -155,8 +155,8 @@ test("a project workspace stages each original once and keeps concurrent operati
       segments: [0, 1, 2, 3].map(i => ({ clipId: clips[i % 2].id, startSec: i * 0.5, endSec: i * 0.5 + 0.5, overlay: i ? "" : overlay, reason: "Test." })),
     });
     const [first, second] = await Promise.all([
-      renderReel(clips, plan("First"), load, "local", undefined, workspace),
-      renderReel(clips, plan("Second"), load, "local", undefined, workspace),
+      renderReel(clips, plan("First"), load, "local", { workspace }),
+      renderReel(clips, plan("Second"), load, "local", { workspace }),
     ]);
     assert.deepEqual(loaded, ["a", "b"], "renders reuse the staged originals");
     for (const video of [first, second]) {
@@ -172,7 +172,7 @@ test("a project workspace stages each original once and keeps concurrent operati
     const [aSource] = (await readdir(join(workspaceDir, "sources"))).filter(name => name.endsWith(".media"))
       .map(name => join(workspaceDir, "sources", name));
     await writeFile(aSource, "truncated");
-    await analyzeSources(clips, load, async prepared => durations(prepared), "local", undefined, workspace);
+    await analyzeSources(clips, load, async prepared => durations(prepared), "local", { workspace });
     assert.equal(loaded.length, 3);
   } finally {
     await rm(dir, { recursive: true, force: true });
