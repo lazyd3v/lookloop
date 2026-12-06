@@ -5,6 +5,7 @@ import { Listbox, ListboxGroup, ListboxGroupLabel, ListboxItem } from "@ui-sdk/r
 import { useState } from "react";
 import type { PublicProject } from "@/lib/studio/project";
 import { Icon } from "./icons";
+import styles from "./preview-panel.module.css";
 import { formatBytes, formatSeconds } from "./upload";
 
 export type Selection = { kind: "render" | "clip"; id: string } | null;
@@ -19,7 +20,7 @@ function parseSelection(value: string): Selection {
 function Player({ src, label, autoPlay }: { src: string; label: string; autoPlay: boolean }) {
   const [failed, setFailed] = useState(false);
   return (
-    <div className="player">
+    <div className={styles.player}>
       <video
         key={src}
         src={src}
@@ -33,7 +34,7 @@ function Player({ src, label, autoPlay }: { src: string; label: string; autoPlay
         onError={() => setFailed(true)}
       />
       {failed && (
-        <p className="player-error" role="status">
+        <p className={styles.playerError} role="status">
           This browser can’t play the file here. Try downloading it.
         </p>
       )}
@@ -44,8 +45,8 @@ function Player({ src, label, autoPlay }: { src: string; label: string; autoPlay
 function RenderDetails({ render, clips }: { render: Render; clips: Clip[] }) {
   const name = (id: string) => clips.find(clip => clip.id === id)?.name ?? "Clip";
   return (
-    <div className="details">
-      <div className="details-head">
+    <div className={styles.details}>
+      <div className={styles.detailsHead}>
         <div>
           <h2>{render.title}</h2>
           <p>{render.summary}</p>
@@ -54,29 +55,29 @@ function RenderDetails({ render, clips }: { render: Render; clips: Clip[] }) {
           <Icon name="download" size={16} /> Download
         </Button>
       </div>
-      <ol className="shots">
+      <ol className={styles.shots}>
         {render.segments.map((segment, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a render's shot list is fixed and can repeat the same clip and window.
           <li key={index}>
-            <span className="shot-index">{index + 1}</span>
+            <span className={styles.shotIndex}>{index + 1}</span>
             <div>
               <strong>{name(segment.clipId)}</strong>{" "}
               <span className="muted">
                 {formatSeconds(segment.startSec)}–{formatSeconds(segment.endSec)}
               </span>
-              {segment.overlay && <span className="overlay-tag">“{segment.overlay}”</span>}
+              {segment.overlay && <span className={styles.overlayTag}>“{segment.overlay}”</span>}
               <p>{segment.reason}</p>
             </div>
           </li>
         ))}
       </ol>
       {render.music && (
-        <p className="caption">
+        <p className={styles.caption}>
           <span className="muted">Music</span> {render.music.title} — {render.music.artist} <span className="muted">· Epidemic Sound</span>
         </p>
       )}
       {render.caption && (
-        <p className="caption">
+        <p className={styles.caption}>
           <span className="muted">Caption</span> {render.caption}
         </p>
       )}
@@ -102,14 +103,14 @@ export function PreviewPanel({
   const empty = !renders.length && !clips.length;
 
   return (
-    <section className="preview" aria-label="Preview">
-      <div className="stage">
+    <section className={styles.preview} aria-label="Preview">
+      <div className={styles.stage}>
         {render ? (
           <Player src={render.videoUrl} label={render.title} autoPlay={render.id === freshRenderId} />
         ) : clip ? (
           <Player src={clip.url} label={clip.name} autoPlay={false} />
         ) : (
-          <div className="stage-empty">
+          <div className={styles.stageEmpty}>
             <Icon name="play" size={26} />
             <p>{empty ? "Your edits will play here." : "Select a clip or render below."}</p>
           </div>
@@ -118,8 +119,8 @@ export function PreviewPanel({
 
       {render && <RenderDetails render={render} clips={clips} />}
       {clip && (
-        <div className="details">
-          <div className="details-head">
+        <div className={styles.details}>
+          <div className={styles.detailsHead}>
             <div>
               <h2 title={clip.name}>{clip.name}</h2>
               <p>
@@ -139,7 +140,7 @@ export function PreviewPanel({
 
       {!empty && (
         <Listbox
-          className="bin"
+          className={styles.bin}
           aria-label="Media"
           activation="manual"
           value={selection ? `${selection.kind}:${selection.id}` : null}
@@ -148,14 +149,14 @@ export function PreviewPanel({
           }}
         >
           {renders.length > 0 && (
-            <ListboxGroup className="bin-group">
-              <ListboxGroupLabel className="bin-heading">Renders</ListboxGroupLabel>
+            <ListboxGroup className={styles.binGroup}>
+              <ListboxGroupLabel className={styles.binHeading}>Renders</ListboxGroupLabel>
               {[...renders].reverse().map((item, index) => (
-                <ListboxItem key={item.id} value={`render:${item.id}`} className="bin-item">
-                  <span className="thumb portrait">
+                <ListboxItem key={item.id} value={`render:${item.id}`} className={styles.binItem}>
+                  <span className={styles.thumb}>
                     <video src={`${item.videoUrl}#t=0.5`} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} />
                   </span>
-                  <span className="bin-label">
+                  <span className={styles.binLabel}>
                     <strong>{item.title}</strong>
                     <small>
                       v{renders.length - index} · {item.durationSec.toFixed(1)} s
@@ -166,14 +167,14 @@ export function PreviewPanel({
             </ListboxGroup>
           )}
           {clips.length > 0 && (
-            <ListboxGroup className="bin-group">
-              <ListboxGroupLabel className="bin-heading">Source clips</ListboxGroupLabel>
+            <ListboxGroup className={styles.binGroup}>
+              <ListboxGroupLabel className={styles.binHeading}>Source clips</ListboxGroupLabel>
               {clips.map(item => (
-                <ListboxItem key={item.id} value={`clip:${item.id}`} className="bin-item">
-                  <span className="thumb">
+                <ListboxItem key={item.id} value={`clip:${item.id}`} className={styles.binItem}>
+                  <span className={styles.thumb}>
                     <video src={`${item.url}#t=0.5`} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} />
                   </span>
-                  <span className="bin-label">
+                  <span className={styles.binLabel}>
                     <strong title={item.name}>{item.name}</strong>
                     <small>{item.durationSec ? formatSeconds(item.durationSec) : formatBytes(item.size)}</small>
                   </span>

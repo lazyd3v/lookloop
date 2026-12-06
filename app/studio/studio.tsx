@@ -5,6 +5,7 @@ import type { PublicProject } from "@/lib/studio/project";
 import { validJobId } from "@/lib/server/media-paths";
 import { ChatPanel } from "./chat-panel";
 import { PreviewPanel, type Selection } from "./preview-panel";
+import styles from "./studio.module.css";
 import { readJson } from "./upload";
 
 const projectKey = "lookloop-project";
@@ -78,13 +79,13 @@ export function Studio() {
 
   if (!projectId)
     return (
-      <div className="studio-loading" role="status">
+      <div className={styles.studioLoading} role="status">
         Opening the studio…
       </div>
     );
 
   return (
-    <div className="studio">
+    <div className={styles.studio}>
       <PreviewPanel project={project} selection={selection} onSelect={setSelection} freshRenderId={freshRenderId} />
       <ChatPanel
         key={projectId}

@@ -6,6 +6,7 @@ import type { EveToolPart } from "eve/react";
 import { useEffect, useRef, useState } from "react";
 import type { MusicCandidate } from "@/lib/studio/project";
 import { Icon } from "./icons";
+import styles from "./music-picker.module.css";
 
 export type Interaction = NonNullable<EveToolPart["interaction"]>;
 type HlsPlayer = { destroy: () => void };
@@ -111,7 +112,7 @@ export function MusicPicker({
               : "Answered in chat"
         : "No soundtrack picked";
     return (
-      <div className="music-summary">
+      <div className={styles.musicSummary}>
         <Icon name="music" size={15} />
         <span>
           Soundtrack: <strong>{text}</strong>
@@ -121,7 +122,7 @@ export function MusicPicker({
   }
 
   return (
-    <section className="music-picker" aria-label="Pick a soundtrack">
+    <section className={styles.musicPicker} aria-label="Pick a soundtrack">
       <header>
         <strong>{interaction.request.title ?? "Pick a soundtrack"}</strong>
         <p>{interaction.request.prompt}</p>
@@ -132,9 +133,9 @@ export function MusicPicker({
           const isPlaying = preview.playing === option.id;
           const isLoading = preview.loading === option.id;
           return (
-            <li key={option.id} className={`music-option${picked === option.id ? " picked" : ""}`}>
+            <li key={option.id} className={picked === option.id ? `${styles.musicOption} ${styles.picked}` : styles.musicOption}>
               <Toggle
-                className="music-play"
+                className={styles.musicPlay}
                 pressed={isPlaying}
                 onPressedChange={() => void preview.toggle(option.id)}
                 aria-label={`Preview ${option.label}`}
@@ -144,11 +145,11 @@ export function MusicPicker({
                   // biome-ignore lint/performance/noImgElement: a 52px remote cover; next/image would need remotePatterns and the image optimizer for it.
                   <img src={track.coverUrl} alt="" width={52} height={52} />
                 )}
-                <span className="music-play-icon">
+                <span className={styles.musicPlayIcon}>
                   {isLoading ? <span className="spinner" /> : <Icon name={isPlaying ? "stop" : "play"} size={16} />}
                 </span>
               </Toggle>
-              <div className="music-meta">
+              <div className={styles.musicMeta}>
                 <strong title={option.label}>{track ? track.title : option.label}</strong>
                 {track && <small>{track.artist}</small>}
                 {option.description && <p>{option.description}</p>}
@@ -166,7 +167,7 @@ export function MusicPicker({
         })}
       </ul>
       <footer>
-        <Button className="link-button" disabled={disabled || waiting || submitting !== null} onClick={() => choose("none")}>
+        <Button className={styles.linkButton} disabled={disabled || waiting || submitting !== null} onClick={() => choose("none")}>
           No music
         </Button>
         <small>{preview.error || (waiting ? "Getting the track…" : "Or type what you’d like instead.")}</small>
@@ -188,13 +189,13 @@ export function QuestionCard({
   if (interaction.status !== "open") return null;
   const answered = interaction.answer !== undefined;
   return (
-    <section className="music-picker" aria-label="Question from the editor">
+    <section className={styles.musicPicker} aria-label="Question from the editor">
       <header>
         {interaction.request.title && <strong>{interaction.request.title}</strong>}
         <p>{interaction.request.prompt}</p>
       </header>
       {interaction.request.options?.length ? (
-        <div className="question-options">
+        <div className={styles.questionOptions}>
           {interaction.request.options.map(option => (
             <Button
               key={option.id}

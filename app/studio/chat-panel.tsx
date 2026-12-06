@@ -15,6 +15,7 @@ import type { MusicCandidate } from "@/lib/studio/project";
 import { PROJECT_HEADER } from "@/lib/studio/session";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
+import styles from "./chat-panel.module.css";
 import { MusicPicker, QuestionCard, type Interaction } from "./music-picker";
 import { formatBytes, readJson, rejectFile, uploadClip, type ClipRef } from "./upload";
 
@@ -76,30 +77,30 @@ function Reasoning({ text, active }: { text: string; active: boolean }) {
   const [open, setOpen] = useState(false);
   const hasText = text.trim().length > 0;
   return (
-    <Collapsible className="reasoning" open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="reasoning-toggle">
-        <span className={active ? "shimmer" : undefined}>{active ? "Thinking" : "Thought process"}</span>
-        <span className="chevron">
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className={styles.reasoningToggle}>
+        <span className={active ? styles.shimmer : undefined}>{active ? "Thinking" : "Thought process"}</span>
+        <span className={styles.chevron}>
           <Icon name="chevron" size={14} />
         </span>
       </CollapsibleTrigger>
       {active && !open && hasText && (
-        <div className="reasoning-text peek" aria-hidden="true">
+        <div className={`${styles.reasoningText} ${styles.peek}`} aria-hidden="true">
           <Markdown text={text} />
         </div>
       )}
-      <CollapsiblePanel className="reasoning-text">{hasText && <Markdown text={text} />}</CollapsiblePanel>
+      <CollapsiblePanel className={styles.reasoningText}>{hasText && <Markdown text={text} />}</CollapsiblePanel>
     </Collapsible>
   );
 }
 
 function Bar({ value, label, showValue }: { value: number | null; label: string; showValue?: boolean }) {
   return (
-    <Progress className="bar" value={value} aria-label={label}>
-      <ProgressTrack className="bar-track">
-        <ProgressIndicator className="bar-fill" />
+    <Progress className={styles.bar} value={value} aria-label={label}>
+      <ProgressTrack className={styles.barTrack}>
+        <ProgressIndicator className={styles.barFill} />
       </ProgressTrack>
-      {showValue && <ProgressValue className="bar-value" />}
+      {showValue && <ProgressValue className={styles.barValue} />}
     </Progress>
   );
 }
@@ -123,10 +124,12 @@ function Task({ part }: { part: EveToolPart }) {
       : undefined;
   const { step, percent } = running && detail ? parseProgress(detail) : { step: detail, percent: undefined };
   return (
-    <div className={`task task-${running ? "in_progress" : failed ? "error" : "complete"}`} role="status">
-      <span className="task-icon">{running ? <span className="spinner" /> : <Icon name={failed ? "alert" : "check"} size={15} />}</span>
-      <div className="task-body">
-        <span className={running ? "shimmer" : undefined}>{title}</span>
+    <div className={running ? styles.task : `${styles.task} ${failed ? styles.taskError : styles.taskComplete}`} role="status">
+      <span className={styles.taskIcon}>
+        {running ? <span className="spinner" /> : <Icon name={failed ? "alert" : "check"} size={15} />}
+      </span>
+      <div className={styles.taskBody}>
+        <span className={running ? styles.shimmer : undefined}>{title}</span>
         {step && <small>{step}</small>}
         {percent !== undefined && <Bar value={percent} label={title} showValue />}
       </div>
@@ -136,10 +139,10 @@ function Task({ part }: { part: EveToolPart }) {
 
 function ClipChips({ names }: { names: string[] }) {
   return (
-    <ul className="chips" aria-label="Attached clips">
+    <ul className={styles.chips} aria-label="Attached clips">
       {names.map((name, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list parsed from the message text; names can repeat.
-        <li key={index} className="chip">
+        <li key={index} className={styles.chip}>
           <Icon name="film" size={15} />
           <span title={name}>{name}</span>
         </li>
@@ -202,14 +205,14 @@ function MessageView({ message, live, asking }: { message: EveMessage; live: boo
     const raw = message.parts.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
     const { text, names } = splitAttachments(raw);
     return (
-      <div className={`msg msg-user${message.metadata?.status === "failed" ? " failed" : ""}`}>
+      <div className={styles.msgUser}>
         {names.length > 0 && <ClipChips names={names} />}
         {text && <p>{text}</p>}
       </div>
     );
   }
   return (
-    <div className="msg msg-assistant">
+    <div className={styles.msgAssistant}>
       {message.parts.map((part, index) => (
         <PartView key={("id" in part && part.id) || ("callId" in part && part.callId) || index} part={part} live={live} asking={asking} />
       ))}
@@ -400,10 +403,10 @@ export function ChatPanel({
         setNotice((rejected[0] && rejectFile(rejected[0].file)) || `Attach up to ${MAX_CLIPS_PER_MESSAGE} clips per message.`)
       }
       render={<section />}
-      className="chat"
+      className={styles.chat}
       aria-label="Chat with the editor"
     >
-      <header className="chat-head">
+      <header className={styles.chatHead}>
         <h1 title={heading}>{heading}</h1>
         <Button className="icon-button" onClick={onNewProject} title="New project" aria-label="New project">
           <Icon name="plus" />
@@ -411,7 +414,7 @@ export function ChatPanel({
       </header>
 
       <div
-        className="chat-scroll"
+        className={styles.chatScroll}
         ref={scroller}
         onScroll={event => {
           const el = event.currentTarget;
@@ -419,8 +422,8 @@ export function ChatPanel({
         }}
       >
         {messages.length === 0 && !resuming ? (
-          <div className="chat-empty">
-            <span className="empty-mark">
+          <div className={styles.chatEmpty}>
+            <span className={styles.emptyMark}>
               <Icon name="spark" size={20} />
             </span>
             <h2>What are we making?</h2>
@@ -428,7 +431,7 @@ export function ChatPanel({
               Attach your clips and describe the edit. I’ll watch the footage, pick the moments, and render a vertical cut you can preview
               on the left.
             </p>
-            <div className="suggestions">
+            <div className={styles.suggestions}>
               {SUGGESTIONS.map(text => (
                 <Button
                   key={text}
@@ -443,14 +446,16 @@ export function ChatPanel({
             </div>
           </div>
         ) : (
-          <div className="messages" aria-live="polite">
+          <div className={styles.messages} aria-live="polite">
             {messages.map((message, index) => (
               <MessageView key={message.id} message={message} live={working && index === lastIndex} asking={asking} />
             ))}
-            {resuming && <div className="activity shimmer">Loading the conversation</div>}
-            {busy && !resuming && !awaitingAnswer && !showsProgress(messages) && <div className="activity shimmer">Thinking</div>}
+            {resuming && <div className={`${styles.activity} ${styles.shimmer}`}>Loading the conversation</div>}
+            {busy && !resuming && !awaitingAnswer && !showsProgress(messages) && (
+              <div className={`${styles.activity} ${styles.shimmer}`}>Thinking</div>
+            )}
             {errorText && (
-              <p className="chat-error" role="alert">
+              <p className={styles.chatError} role="alert">
                 {errorText}
               </p>
             )}
@@ -458,11 +463,11 @@ export function ChatPanel({
         )}
       </div>
 
-      <form className="composer" onSubmit={submit}>
+      <form className={styles.composer} onSubmit={submit}>
         {attachments.length > 0 && (
-          <ul className="pending" aria-label="Clips to send">
+          <ul className={styles.pending} aria-label="Clips to send">
             {attachments.map(a => (
-              <li key={a.key} className={`pending-clip ${a.status}`}>
+              <li key={a.key} className={a.status === "failed" ? `${styles.pendingClip} ${styles.failed}` : styles.pendingClip}>
                 <Icon name="film" size={15} />
                 <div>
                   <span title={a.file.name}>{a.file.name}</span>
@@ -487,7 +492,7 @@ export function ChatPanel({
           </ul>
         )}
         {notice && (
-          <p className="composer-notice" role="status">
+          <p className={styles.composerNotice} role="status">
             {notice}
           </p>
         )}
@@ -501,25 +506,25 @@ export function ChatPanel({
           placeholder={messages.length ? "Say what to change…" : "Describe the edit, then attach your clips…"}
           aria-label="Message"
         />
-        <div className="composer-bar">
+        <div className={styles.composerBar}>
           <FileInputTrigger className="icon-button" aria-label="Attach clips" title="Attach MP4 or MOV clips">
             <Icon name="attach" />
           </FileInputTrigger>
-          <span className="composer-hint">
+          <span className={styles.composerHint}>
             {uploading ? "Uploading clips…" : awaitingAnswer ? "Pick above, or type an answer" : busy ? "Working…" : "MP4 or MOV clips"}
           </span>
           {working && !awaitingAnswer ? (
-            <Button className="send-button" onClick={() => agent.cancel()} aria-label="Stop">
+            <Button className={styles.sendButton} onClick={() => agent.cancel()} aria-label="Stop">
               <Icon name="stop" />
             </Button>
           ) : (
-            <Button type="submit" className="send-button" disabled={!canSend} aria-label="Send">
+            <Button type="submit" className={styles.sendButton} disabled={!canSend} aria-label="Send">
               <Icon name="send" />
             </Button>
           )}
         </div>
       </form>
-      <FileInputDropzone target="document" pasteTarget={() => textarea.current} className="drop-overlay">
+      <FileInputDropzone target="document" pasteTarget={() => textarea.current} className={styles.dropOverlay}>
         <Icon name="attach" size={22} /> Drop clips to attach
       </FileInputDropzone>
     </FileInput>

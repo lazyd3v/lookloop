@@ -6,6 +6,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { PasswordInput, PasswordInputControl, PasswordInputToggle } from "@ui-sdk/react/password-input";
 import { z } from "zod";
 import { Icon } from "./studio/icons";
+import styles from "./page.module.css";
 import { Studio } from "./studio/studio";
 import { readJson } from "./studio/upload";
 
@@ -55,10 +56,10 @@ export default function Home() {
   if (access === "allowed") return <Studio />;
 
   return (
-    <main className="gate">
-      <div className="gate-card">
-        <div className="brand">
-          <span className="brand-mark">
+    <main className={styles.gate}>
+      <div className={styles.gateCard}>
+        <div className={styles.brand}>
+          <span className={styles.brandMark}>
             <Icon name="spark" size={16} />
           </span>{" "}
           lookloop
@@ -67,7 +68,7 @@ export default function Home() {
           <form onSubmit={unlock}>
             <h1>Unlock the studio</h1>
             <p>This private studio requires an access password.</p>
-            <Field className="gate-field">
+            <Field className={styles.gateField}>
               <FieldLabel>Studio password</FieldLabel>
               <PasswordInput value={password} onValueChange={setPassword} required>
                 <PasswordInputControl autoFocus />
@@ -77,7 +78,7 @@ export default function Home() {
               </PasswordInput>
             </Field>
             {error && (
-              <p className="gate-error" role="alert">
+              <p className={styles.gateError} role="alert">
                 {error}
               </p>
             )}
