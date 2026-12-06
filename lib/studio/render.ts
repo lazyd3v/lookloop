@@ -4,6 +4,7 @@ import { mixReel, renderReel } from "../pipeline/media";
 import { ensureStoredTrack, readStoredTrack } from "../music/soundtrack";
 import { validatePlan, type ClipMetadata } from "../pipeline/plan";
 import { cutKey, type Soundtrack } from "../pipeline/render";
+import { renderDoneNote, renderErrors, renderFieldGuidance } from "../prompts/studio-tools";
 import { cutPath, reelPath } from "../server/media-paths";
 import { readObject, writeObject } from "../server/storage";
 import { stageLogger, timed } from "../pipeline/timing";
@@ -22,29 +23,12 @@ export const renderInput = z.object({
   title: z.string().min(1).max(64).describe("Short title for this cut."),
   summary: z.string().min(1).max(320).describe("One or two sentences on what the edit does."),
   segments: z.array(segmentInput).min(1).max(30).optional().describe("Shots in playback order. Required unless fromRenderId is given."),
-  fromRenderId: z
-    .string()
-    .optional()
-    .describe(
-      "Reuse the exact cut of an earlier render (a renderId from the project state) and change only the music. Give this instead of segments; it takes seconds.",
-    ),
+  fromRenderId: z.string().optional().describe(renderFieldGuidance.fromRenderId),
   caption: z.string().max(250).optional().describe("Optional social caption."),
   decisions: z.array(z.string().min(1).max(180)).max(5).optional().describe("Optional key editing decisions."),
   music: z.boolean().optional().describe("Mix the project's chosen soundtrack under the cut. Default true when one is chosen."),
-  musicStartSec: z
-    .number()
-    .min(0)
-    .optional()
-    .describe("Where in the soundtrack the reel starts, in track seconds, e.g. to skip a slow intro. Default 0."),
+  musicStartSec: z.number().min(0).optional().describe(renderFieldGuidance.musicStartSec),
 });
-
-export const renderDescription =
-  `Cut and render a vertical 9:16 (720×1280) MP4 from analyzed clips and show it in the user's preview panel. ` +
-  `Every shot must sit entirely inside one usable window ` +
-  `of its clip, must not overlap an avoid window, and must not reuse overlapping footage from the same clip. ` +
-  `Source audio is not kept. If the creator picked a soundtrack with offer_music, it is mixed under the cut (looped if short, faded out at the end); ` +
-  `otherwise the render is silent. Takes a minute or more. If it fails validation, fix the plan and call it again. ` +
-  `To put the soundtrack on an earlier render, change its music or drop it, pass fromRenderId instead of segments: the stored cut is reused, nothing is cut again.`;
 
 /**
  * The stored pictures for `key`, if this cut was rendered before: an earlier
@@ -75,12 +59,12 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
       });
   }
   const base = input.fromRenderId ? project.renders.find(render => render.id === input.fromRenderId) : undefined;
-  if (input.fromRenderId && !base) throw new Error("Unknown fromRenderId. Use a renderId from the project state.");
-  if (base && input.segments) throw new Error("Give either segments (a new cut) or fromRenderId (reuse that render's cut), not both.");
+  if (input.fromRenderId && !base) throw new Error(renderErrors.unknownFromRenderId);
+  if (base && input.segments) throw new Error(renderErrors.segmentsAndFromRenderId);
   const segments = base?.segments ?? input.segments;
-  if (!segments) throw new Error("Give the shots as segments, or fromRenderId to reuse an earlier render's cut.");
+  if (!segments) throw new Error(renderErrors.noSegments);
   const missing = segments.filter(s => !project.analysis[s.clipId]).map(s => s.clipId);
-  if (missing.length) throw new Error(`Analyze these clips with analyze_footage first: ${[...new Set(missing)].join(", ")}.`);
+  if (missing.length) throw new Error(renderErrors.notAnalyzed([...new Set(missing)]));
   // A reused cut passed these checks when it was made; a later re-analysis must not reject it.
   const constraints = base
     ? undefined
@@ -105,8 +89,7 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   const renderId = randomUUID();
   const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
   const chosen = input.music === false ? null : (project.soundtrack ?? null);
-  if (input.music === true && !chosen)
-    throw new Error("No soundtrack is chosen yet. Use find_music and offer_music first, or render without music.");
+  if (input.music === true && !chosen) throw new Error(renderErrors.noSoundtrack);
   const musicStartSec = chosen ? Math.max(0, input.musicStartSec ?? 0) : 0;
   if (chosen?.lengthSec && musicStartSec > chosen.lengthSec - 3) {
     throw new Error(`musicStartSec must be below ${Math.max(0, chosen.lengthSec - 3)} s; the track is ${chosen.lengthSec} s long.`);
@@ -124,7 +107,7 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
         await ensureStoredTrack(chosen.trackId);
         data = await readStoredTrack(chosen.trackId);
       }
-      if (!data) throw new Error(`The soundtrack “${chosen.title}” could not be loaded. Offer music again or render without it.`);
+      if (!data) throw new Error(renderErrors.soundtrackUnavailable(chosen.title));
       soundtrack = { data, extension: "mp3", startSec: musicStartSec };
     }
     // The same shots rendered before need no footage and no cutting: only the music changes.
@@ -181,6 +164,6 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
     shots: plan.segments.length,
     music: chosen ? `${chosen.title} — ${chosen.artist}` : "none",
     reusedCut,
-    note: "The render is now playing in the user's preview panel.",
+    note: renderDoneNote,
   };
 }

@@ -5,6 +5,7 @@ import type { ClipMetadata } from "../pipeline/plan";
 import type { ClipAnalysis } from "../pipeline/clip-analysis";
 import { analyzeVisuals, resolveAnalysisModel } from "../pipeline/vision";
 import { stageLogger, timed } from "../pipeline/timing";
+import { analyzeErrors } from "../prompts/studio-tools";
 import { saveProject } from "./project";
 import { withProgress, type ProgressReport } from "./progress";
 import { loadSource, mediaMode, requireProject } from "./tool-setup";
@@ -82,16 +83,11 @@ export const analyzeInput = z.object({
   reanalyze: z.boolean().optional().describe("Analyze again even if a result exists."),
 });
 
-export const analyzeDescription =
-  "Watch the project's attached source clips (video and audio) and log, per clip: shot type, description, notable moments, " +
-  "usable windows, windows to avoid (shake, fumbles…) and audio. Run this before planning any cut, and again after new clips are attached. " +
-  "Clips analyzed earlier are skipped unless `reanalyze` is true. Takes a minute or more, longer for long footage.";
-
 export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }: z.infer<typeof analyzeInput>, abortSignal?: AbortSignal) {
   const project = await requireProject(projectId);
   const wanted = project.clips.filter(clip => (clipIds ? clipIds.includes(clip.id) : true) && (reanalyze || !project.analysis[clip.id]));
   const unknown = (clipIds ?? []).filter(id => !project.clips.some(clip => clip.id === id));
-  if (unknown.length) throw new Error(`Unknown clipIds: ${unknown.join(", ")}. Use the ids from the project state.`);
+  if (unknown.length) throw new Error(analyzeErrors.unknownClipIds(unknown));
   if (wanted.length) {
     const { mode, synthetic, direct } = mediaMode();
     const model = resolveAnalysisModel();

@@ -1,6 +1,7 @@
 import { FatalError } from "eve/workflow";
 import { EpidemicError, trendingTracks, tracksById, type MusicTrack } from "./epidemic";
 import { paidDownloadLink, storeTrackAudio } from "./soundtrack";
+import { offerMusicErrors } from "../prompts/music-tools";
 import { loadProject, saveProject } from "../studio/project";
 
 /**
@@ -13,10 +14,10 @@ export type Offered = MusicTrack & { why: string; trending: boolean };
 export async function saveOffer(projectId: string, options: { trackId: string; why: string }[]): Promise<Offered[]> {
   "use step";
   const ids = [...new Set(options.map(option => option.trackId))];
-  if (ids.length !== 3) throw new FatalError("Offer three different tracks.");
+  if (ids.length !== 3) throw new FatalError(offerMusicErrors.notThreeDistinct);
   const [tracks, trending] = await Promise.all([tracksById(ids), trendingTracks().catch(() => [])]);
   const missing = ids.filter(id => !tracks.some(track => track.trackId === id));
-  if (missing.length) throw new FatalError(`Unknown trackIds: ${missing.join(", ")}. Use trackIds returned by find_music.`);
+  if (missing.length) throw new FatalError(offerMusicErrors.unknownTrackIds(missing));
   const trendingIds = new Set(trending.flatMap(list => list.tracks.map(track => track.trackId)));
   const offered = tracks.map(track => {
     const option = options.find(option => option.trackId === track.trackId);
@@ -24,7 +25,7 @@ export async function saveOffer(projectId: string, options: { trackId: string; w
     return { ...track, why: option.why, trending: trendingIds.has(track.trackId) };
   });
   const project = await loadProject(projectId);
-  if (!project) throw new FatalError("This project has no clips yet. Ask the creator to attach clips first.");
+  if (!project) throw new FatalError(offerMusicErrors.noProject);
   const now = Date.now();
   for (const { trending: _trending, ...track } of offered) project.musicCandidates[track.trackId] = { ...track, offeredAt: now };
   // Keep the most recent offers only.

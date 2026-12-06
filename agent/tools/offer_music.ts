@@ -1,6 +1,7 @@
 import { defineWorkflowTool } from "eve/tools";
-import { offerMusicDescription, offerMusicInput } from "../../lib/music/offer-schema";
+import { offerMusicInput } from "../../lib/music/offer-schema";
 import { requestTrackDownload, saveChoice, saveOffer, storeTrack } from "../../lib/music/offer-steps";
+import { offerMusicDescription, offerMusicNotes } from "../../lib/prompts/music-tools";
 import { projectIdOf } from "../../lib/studio/session";
 
 /** The option id for "no music". Track options use the Epidemic Sound track id. */
@@ -38,19 +39,19 @@ export default defineWorkflowTool({
     if (answer.status !== "answered") {
       return {
         status: "not answered" as const,
-        note: "The creator didn't pick a track. Don't render with music; carry on with their latest message.",
+        note: offerMusicNotes.notAnswered,
       };
     }
     if (answer.optionId === NO_MUSIC) {
       await saveChoice(projectId, null);
-      return { status: "no music" as const, note: "The creator chose no music. Render without a soundtrack." };
+      return { status: "no music" as const, note: offerMusicNotes.noMusic };
     }
     const track = offered.find(item => item.trackId === answer.optionId);
     if (!track) {
       return {
         status: "creator replied" as const,
         creatorSaid: answer.text ?? "",
-        note: "The creator answered in words instead of picking. Act on it: usually find_music again with an adjusted description and offer three new tracks.",
+        note: offerMusicNotes.repliedInWords,
       };
     }
     // Two steps, so a failure after the paid call retries only the free part.
@@ -60,7 +61,7 @@ export default defineWorkflowTool({
     return {
       status: "chosen" as const,
       soundtrack: { trackId: track.trackId, title: track.title, artist: track.artist, bpm: track.bpm, lengthSec: track.lengthSec },
-      note: "Saved as the project's soundtrack. Call render_edit now; it mixes this track under the cut.",
+      note: offerMusicNotes.chosen,
     };
   },
 });

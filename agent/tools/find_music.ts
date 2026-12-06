@@ -1,5 +1,6 @@
 import { defineTool } from "eve/tools";
-import { findMusic, findMusicDescription, findMusicInput } from "../../lib/music/tools";
+import { findMusic, findMusicInput } from "../../lib/music/tools";
+import { findMusicDescription } from "../../lib/prompts/music-tools";
 
 export default defineTool({
   description: findMusicDescription,
