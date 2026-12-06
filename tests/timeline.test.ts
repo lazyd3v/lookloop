@@ -31,13 +31,13 @@ const plan: ReelPlan = {
 };
 
 test("normalizes bounds, applies edge padding, and removes moments in rejected footage", () => {
-  const timeline = mapClipAnalysis(input, clips[0]);
+  const timeline = mapClipAnalysis(input, clips[0]!);
   assert.deepEqual(timeline.usableWindows, [{ startSec: 0.9, endSec: 8 }]);
   assert.deepEqual(
     timeline.moments.map(m => m.second),
     [5],
   );
-  assert.equal(timeline.avoidWindows[0].kind, "fumble");
+  assert.equal(timeline.avoidWindows[0]?.kind, "fumble");
 });
 
 test("rejects a cut crossing a bad interval or lacking explicit usable coverage", () => {
@@ -54,14 +54,14 @@ test("rejects a cut crossing a bad interval or lacking explicit usable coverage"
         ...input,
         avoidWindows: [...input.avoidWindows, { startSec: 3, endSec: 3.3, kind: "whip", reason: "Abrupt pan" }],
       },
-      clips[0],
+      clips[0]!,
     ),
     ...timelines.slice(1),
   ];
   assert.throws(() => validatePlan(plan, clips, withWhip), /usable window/);
   const unverified = [
     {
-      ...timelines[0],
+      ...timelines[0]!,
       usableWindows: [
         { startSec: 1, endSec: 3 },
         { startSec: 3.1, endSec: 7 },
@@ -103,13 +103,14 @@ test("accepts clean cuts from one or more sources without a minimum duration", (
         clip,
       ),
     ),
-    mapClipAnalysis({ ...input, usableWindows: [], avoidWindows: [] }, longerClips[2]),
+    mapClipAnalysis({ ...input, usableWindows: [], avoidWindows: [] }, longerClips[2]!),
   ];
-  const segments = [
+  const cuts: [clip: number, startSec: number, endSec: number][] = [
     [0, 1, 6],
     [1, 1, 6],
     [0, 9, 14],
-  ].map(([clip, startSec, endSec]) => ({ ...plan.segments[0], clipId: longerClips[clip].id, startSec, endSec }));
+  ];
+  const segments = cuts.map(([clip, startSec, endSec]) => ({ ...plan.segments[0], clipId: longerClips[clip]!.id, startSec, endSec }));
   assert.deepEqual(validatePlan({ ...plan, segments }, longerClips, timelines).segments, segments);
   assert.doesNotThrow(() => validatePlan({ ...plan, segments: segments.slice(0, 2) }, longerClips, timelines));
   const singleSource = [
@@ -121,24 +122,24 @@ test("accepts clean cuts from one or more sources without a minimum duration", (
   assert.doesNotThrow(() => validatePlan({ ...plan, segments: [{ ...singleSource[0], endSec: 1.2 }] }, longerClips, timelines));
   // The third clip has no usable footage, so any cut from it is rejected.
   assert.throws(
-    () => validatePlan({ ...plan, segments: [{ ...segments[0], clipId: longerClips[2].id }] }, longerClips, timelines),
+    () => validatePlan({ ...plan, segments: [{ ...segments[0], clipId: longerClips[2]!.id }] }, longerClips, timelines),
     /usable window/,
   );
 });
 
 test("accepts more than six sources and more than ten cuts without a runtime cap", () => {
-  const many = Array.from({ length: 14 }, (_, i) => ({ ...clips[0], id: String(i) }));
+  const many = Array.from({ length: 14 }, (_, i) => ({ ...clips[0]!, id: String(i) }));
   checkClips(many);
   assert.throws(() => checkClips([]), /one or more/);
-  assert.throws(() => checkClips([many[0], many[0]]), /distinct/);
+  assert.throws(() => checkClips([many[0]!, many[0]!]), /distinct/);
   const segments = many.map(({ id }) => ({ ...plan.segments[0], clipId: id }));
   assert.deepEqual(validatePlan({ ...plan, segments }, many).segments, segments);
 });
 
 test("maps usable and rejected windows back to the full source timeline", () => {
-  const source = { ...clips[0], durationSec: 16 };
-  const first = mapClipAnalysis(input, clips[0]);
-  const second = mapClipAnalysis({ ...input, description: "Second half" }, clips[0]);
+  const source = { ...clips[0]!, durationSec: 16 };
+  const first = mapClipAnalysis(input, clips[0]!);
+  const second = mapClipAnalysis({ ...input, description: "Second half" }, clips[0]!);
   const combined = joinClipAnalysis(source, [
     { startSec: 0, analysis: first },
     { startSec: 8, analysis: second },

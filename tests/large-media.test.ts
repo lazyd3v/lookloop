@@ -35,7 +35,7 @@ test("streams a synthetic MOV over 5 GB, then renders a vertical reel", {
       ]);
     }
     // A valid, sparse QuickTime 'free' atom makes a large file without expensive encoding.
-    const path = join(dir, clips[0].pathname);
+    const path = join(dir, clips[0]!.pathname);
     const targetSize = 5_200_000_000;
     const smallSize = (await stat(path)).size;
     const freeAtom = Buffer.alloc(16);
@@ -53,7 +53,7 @@ test("streams a synthetic MOV over 5 GB, then renders a vertical reel", {
       clips,
       async clip => createReadStream(join(dir, clip.pathname), { highWaterMark: 512 * 1024 }),
       async prepared => {
-        assert.equal(prepared[0].durationSec, 5.5);
+        assert.equal(prepared[0]?.durationSec, 5.5);
         return {
           title: "Large input test",
           summary: "Three synthetic clips.",

@@ -8,6 +8,6 @@ export function formatProgress(step: string, percent?: number): string {
 }
 
 export function parseProgress(label: string): { step: string; percent?: number } {
-  const match = PERCENT.exec(label);
-  return match ? { step: match[1], percent: Number(match[2]) } : { step: label };
+  const [, step, percent] = PERCENT.exec(label) ?? [];
+  return step !== undefined && percent !== undefined ? { step, percent: Number(percent) } : { step: label };
 }

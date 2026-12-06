@@ -64,12 +64,14 @@ test("FFmpeg analyzes mixed-aspect footage and renders a 15s seekable vertical r
         );
         assert.throws(() => validatePlan({ ...plan, segments: plan.segments.map(s => ({ ...s, endSec: 6 })) }, prepared));
         assert.equal(prepared.length, 3);
-        assert.equal(prepared[0].durationSec, 5.5);
+        assert.equal(prepared[0]?.durationSec, 5.5);
         for (const [index, source] of prepared.entries()) {
           const parts = [];
           for await (const part of source.analysisParts()) parts.push(part);
           assert.equal(parts.length, 1);
-          const [{ video, startSec }] = parts;
+          const [part] = parts;
+          assert.ok(part);
+          const { video, startSec } = part;
           assert.equal(startSec, 0);
           assert.ok(video.length > 0 && video.length <= 4_000_000);
           const proxy = join(dir, `proxy-${index}.mp4`);
@@ -148,6 +150,7 @@ test("analyzes a single source over two minutes in windows and renders a late cu
       [clip],
       async () => createReadStream(path),
       async ([source]) => {
+        assert.ok(source);
         assert.equal(source.durationSec, 130);
         const windows = [];
         for await (const { startSec, durationSec, video } of source.analysisParts()) {
@@ -210,6 +213,7 @@ test("accepts a source above the old resolution cap and identifies a genuinely u
       [source],
       load,
       async ([clip]) => {
+        assert.ok(clip);
         assert.equal(clip.width * clip.height, 4096 * 2306);
         assert.equal(clip.durationSec, 0.2);
         for await (const part of clip.analysisParts()) {
@@ -291,7 +295,7 @@ test("a project workspace stages each original once and keeps concurrent operati
       decisions: ["Alternate the clips."],
       caption: "",
       segments: [0, 1, 2, 3].map(i => ({
-        clipId: clips[i % 2].id,
+        clipId: clips[i % 2]!.id,
         startSec: i * 0.5,
         endSec: i * 0.5 + 0.5,
         overlay: i ? "" : overlay,
@@ -316,6 +320,7 @@ test("a project workspace stages each original once and keeps concurrent operati
     const [aSource] = (await readdir(join(workspaceDir, "sources")))
       .filter(name => name.endsWith(".media"))
       .map(name => join(workspaceDir, "sources", name));
+    assert.ok(aSource, "a staged source exists");
     await writeFile(aSource, "truncated");
     await analyzeSources(clips, load, async prepared => durations(prepared), "local", { workspace });
     assert.equal(loaded.length, 3);
@@ -351,6 +356,7 @@ test("FFmpeg reports live progress for analysis proxies and shot cuts", async ()
       [clip],
       load,
       async ([prepared]) => {
+        assert.ok(prepared);
         for await (const part of prepared.analysisParts(seconds => encoded.push(seconds))) assert.ok(part.video.length > 0);
       },
       "local",
@@ -445,13 +451,15 @@ test("FFmpeg mixes a chosen soundtrack under the cut, looped and trimmed to the 
       (await exec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,codec_name,duration,channels", "-of", "json", output]))
         .stdout,
     ) as { streams: { codec_type: string; codec_name: string; duration: string; channels?: number }[] };
-    const audio = info.streams.filter(s => s.codec_type === "audio");
+    const audioStreams = info.streams.filter(s => s.codec_type === "audio");
     const videoStream = info.streams.find(s => s.codec_type === "video")!;
-    assert.equal(audio.length, 1);
-    assert.equal(audio[0].codec_name, "aac");
-    assert.equal(audio[0].channels, 2);
+    assert.equal(audioStreams.length, 1);
+    const [audio] = audioStreams;
+    assert.ok(audio);
+    assert.equal(audio.codec_name, "aac");
+    assert.equal(audio.channels, 2);
     assert.ok(Math.abs(Number(videoStream.duration) - 4.5) < 0.05, `video ${videoStream.duration}`);
-    assert.ok(Math.abs(Number(audio[0].duration) - 4.5) < 0.1, `audio ${audio[0].duration}`);
+    assert.ok(Math.abs(Number(audio.duration) - 4.5) < 0.1, `audio ${audio.duration}`);
     // The soundtrack (880 Hz) plays through the middle of the reel, after the 2 s track loops.
     const middle = await exec("ffmpeg", [
       "-v",

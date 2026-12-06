@@ -187,7 +187,7 @@ test("stages originals by direct download, verifies them, and falls back per cli
     // 3. A copy with the wrong size is downloaded again.
     await writeFile(join(vmDir, first.paths.get("c0")!), "truncated");
     await stageClips(vm, clips, load, { direct, log });
-    assert.equal(await sha(join(vmDir, first.paths.get("c0")!)), await sha(clips[0].pathname));
+    assert.equal(await sha(join(vmDir, first.paths.get("c0")!)), await sha(clips[0]!.pathname));
     assert.deepEqual(relayed, []);
 
     // 4. A clip whose ranges fail, or come back short, is relayed; the other still downloads.

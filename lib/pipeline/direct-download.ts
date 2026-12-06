@@ -121,14 +121,20 @@ export async function downloadDirect(
   const start = performance.now();
   const totalBytes = items.reduce((sum, { clip }) => sum + clip.size, 0);
   const lifetime = urlLifetimeMs(totalBytes);
-  const presigned = await Promise.allSettled(items.map(({ clip }) => direct.presign(clip, lifetime)));
+  const presigned = await Promise.all(
+    items.map(item =>
+      direct.presign(item.clip, lifetime).then(
+        href => ({ item, url: URL.parse(href) }),
+        () => ({ item, url: null }),
+      ),
+    ),
+  );
   const relay: DirectItem[] = [];
   const ready: { item: DirectItem; url: string; host: string }[] = [];
-  presigned.forEach((result, i) => {
-    const url = result.status === "fulfilled" ? URL.parse(result.value) : null;
-    if (url && (url.protocol === "https:" || url.protocol === "http:")) ready.push({ item: items[i], url: url.href, host: url.hostname });
-    else relay.push(items[i]);
-  });
+  for (const { item, url } of presigned) {
+    if (url && (url.protocol === "https:" || url.protocol === "http:")) ready.push({ item, url: url.href, host: url.hostname });
+    else relay.push(item);
+  }
   const hosts = [...new Set(ready.map(({ host }) => host))];
   log("presign", performance.now() - start, { clips: items.length, failed: relay.length, hosts: hosts.length });
   if (!ready.length) return relay;

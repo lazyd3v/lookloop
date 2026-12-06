@@ -309,7 +309,7 @@ export function isRestrictedPolicy(policy: SandboxPolicy | unknown): boolean {
   const allow = (policy as { allow?: unknown }).allow;
   return (
     entries.length === 1 &&
-    entries[0][0] === "allow" &&
+    entries[0]?.[0] === "allow" &&
     Array.isArray(allow) &&
     allow.every(host => typeof host === "string" && /^[a-z0-9.-]+$/i.test(host))
   );
@@ -645,17 +645,20 @@ export async function stageClips(
 ): Promise<Staged> {
   const start = performance.now();
   const paths = new Map(clips.map(clip => [clip.id, sourcePath(clip)]));
-  const wanted = clips.map(clip => stagedPath(paths, clip.id));
+  const sources = clips.map((clip, index) => ({ clip, index, path: stagedPath(paths, clip.id) }));
+  const wanted = sources.map(({ path }) => path);
+  // One size per path, in order (-1 when missing); `fileSizes` checks the count.
   const sizes = await fileSizes(vm, wanted, true);
   const keep = new Set(wanted);
   const missing: DirectItem[] = [];
   const unsized: { clip: MediaSource; index: number; path: string }[] = [];
-  clips.forEach((clip, index) => {
-    const ready = sizes[index] > 0 && (clip.size === undefined || sizes[index] === clip.size);
-    if (ready) log("clip-staged", 0, { clip: index + 1, bytes: sizes[index], via: "reused" });
-    else if (clip.size !== undefined) missing.push({ clip: { ...clip, size: clip.size }, index, path: wanted[index] });
-    else unsized.push({ clip, index, path: wanted[index] });
-  });
+  for (const { clip, index, path } of sources) {
+    const size = sizes[index] ?? -1;
+    const ready = size > 0 && (clip.size === undefined || size === clip.size);
+    if (ready) log("clip-staged", 0, { clip: index + 1, bytes: size, via: "reused" });
+    else if (clip.size !== undefined) missing.push({ clip: { ...clip, size: clip.size }, index, path });
+    else unsized.push({ clip, index, path });
+  }
 
   if (missing.length || unsized.length) {
     await vm
@@ -683,7 +686,7 @@ export async function stageClips(
     });
   }
 
-  const metadata = await Promise.all(clips.map((clip, i) => probeClip(vm, clip, wanted[i])));
+  const metadata = await Promise.all(sources.map(({ clip, path }) => probeClip(vm, clip, path)));
   checkClips(metadata);
   log("sources-ready", performance.now() - start, {
     clips: clips.length,
@@ -787,13 +790,14 @@ function prepareAnalysis(
 
 /** Runs `task` over `items` with at most `limit` in flight; rethrows the first failure. */
 async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promise<void>) {
-  let next = 0;
+  const pending = items.values();
   let failure: { cause: unknown } | undefined;
   const worker = async () => {
-    while (!failure && next < items.length) {
-      const item = items[next++];
+    while (!failure) {
+      const next = pending.next();
+      if (next.done) return;
       try {
-        await task(item);
+        await task(next.value);
       } catch (cause) {
         failure ??= { cause };
       }

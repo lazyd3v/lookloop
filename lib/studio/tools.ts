@@ -232,7 +232,10 @@ export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }:
   yield {
     status: "done" as const,
     analyzedNow: wanted.map(clip => clip.id),
-    clips: project.clips.filter(clip => project.analysis[clip.id]).map(clip => describeForModel(clip, project.analysis[clip.id])),
+    clips: project.clips.flatMap(clip => {
+      const analysis = project.analysis[clip.id];
+      return analysis ? [describeForModel(clip, analysis)] : [];
+    }),
     notAnalyzed: project.clips.filter(clip => !project.analysis[clip.id]).map(clip => clip.id),
   };
 }

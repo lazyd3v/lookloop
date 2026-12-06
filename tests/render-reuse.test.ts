@@ -131,7 +131,7 @@ test("render_edit reuses a stored cut when only the music changes, without the s
         [3, 2],
       ],
     );
-    assert.equal(saved?.renders[1].decisions.length, 0);
+    assert.equal(saved?.renders[1]?.decisions.length, 0);
 
     await assert.rejects(async () => {
       await render({ title: "x", summary: "x", fromRenderId: randomUUID() });

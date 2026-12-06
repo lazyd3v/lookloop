@@ -281,9 +281,10 @@ async function analyzeWindow(clip: ClipMetadata & { analysisVideo: Buffer }, sig
 }
 
 export function joinClipAnalysis(clip: ClipMetadata, parts: { startSec: number; analysis: ClipAnalysis }[]): ClipAnalysis {
-  const first = parts[0]?.analysis;
-  if (!first) throw new Error("Missing analysis for this clip.");
-  if (parts.length === 1 && parts[0].startSec === 0 && first.durationSec === clip.durationSec) return first;
+  const [firstPart] = parts;
+  if (!firstPart) throw new Error("Missing analysis for this clip.");
+  const first = firstPart.analysis;
+  if (parts.length === 1 && firstPart.startSec === 0 && first.durationSec === clip.durationSec) return first;
   const shift = <T extends { startSec: number; endSec: number }>(window: T, offset: number): T => ({
     ...window,
     startSec: window.startSec + offset,
@@ -328,7 +329,9 @@ export async function analyzeVisuals(clips: PreparedClip[], signal?: AbortSignal
       while (index < clips.length) {
         combined.throwIfAborted();
         const i = index++;
-        const { analysisParts, ...clip } = clips[i];
+        const prepared = clips[i];
+        if (!prepared) break;
+        const { analysisParts, ...clip } = prepared;
         const parts = [];
         for await (const { startSec, durationSec, video } of analysisParts()) {
           combined.throwIfAborted();
