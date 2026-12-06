@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { authorized } from "@/lib/server/access";
 import { validJobId } from "@/lib/server/media-paths";
 import { loadProject, publicProject } from "@/lib/studio/project";

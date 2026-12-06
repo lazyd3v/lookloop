@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { authorized } from "@/lib/server/access";
 import { validClipPath, videoExtension } from "@/lib/server/media-paths";
 import { videoResponse } from "@/lib/server/video-response";

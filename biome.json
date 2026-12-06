@@ -45,6 +45,9 @@
       "preset": "recommended",
       "nursery": {
         "noFloatingPromises": "error"
+      },
+      "style": {
+        "noDescendingSpecificity": "off"
       }
     }
   },
@@ -60,5 +63,17 @@
     "formatter": {
       "enabled": false
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["tests/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off"
+          }
+        }
+      }
+    }
+  ]
 }

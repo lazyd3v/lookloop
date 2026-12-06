@@ -40,7 +40,9 @@ function usesDirectUpload() {
 export async function uploadClip(file: File, onProgress: (percent: number | null) => void, signal?: AbortSignal): Promise<ClipRef> {
   const id = crypto.randomUUID();
   const pathname = clipPath({ id, name: file.name });
-  const contentType = mediaTypes[videoExtension(file.name)!];
+  const extension = videoExtension(file.name);
+  const contentType = extension && mediaTypes[extension];
+  if (!contentType) throw new Error(`“${file.name}” isn’t an MP4 or MOV.`);
   if (await usesDirectUpload()) {
     const blob = await upload(pathname, file, {
       access: "private",
@@ -54,7 +56,7 @@ export async function uploadClip(file: File, onProgress: (percent: number | null
   } else {
     onProgress(null);
     const body = await readJson(
-      await fetch("/api/uploads?" + new URLSearchParams({ name: file.name, id }), {
+      await fetch(`/api/uploads?${new URLSearchParams({ name: file.name, id })}`, {
         method: "POST",
         headers: { "content-type": contentType },
         body: file,

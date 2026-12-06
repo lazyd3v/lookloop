@@ -42,7 +42,7 @@ function mediaMode(): { mode: MediaMode; synthetic: boolean; direct?: DirectSour
 
 async function loadSource(clip: SourceClip) {
   const data = await streamObject(clip.pathname);
-  if (!data || !data.length) {
+  if (!data?.length) {
     await data?.stream.cancel();
     throw new Error(`“${clip.name}” is missing from storage. Ask the user to attach it again.`);
   }
@@ -74,7 +74,7 @@ export async function* withProgress<T>(work: (report: ProgressReport) => Promise
   });
   outcome.catch(() => {}); // Rethrown below; avoid an unhandled rejection while yielding.
   for (;;) {
-    while (queue.length) yield queue.shift()!;
+    for (let next = queue.shift(); next; next = queue.shift()) yield next;
     if (settled) break;
     await new Promise<void>(resolve => {
       wake = resolve;

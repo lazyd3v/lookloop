@@ -577,6 +577,12 @@ const sourcePath = (clip: SourceClip) => `${SOURCES_DIR}/${hashOf(clip.pathname)
 
 type Staged = { metadata: ClipMetadata[]; paths: Map<string, string> };
 
+function stagedPath(paths: Staged["paths"], clipId: string) {
+  const path = paths.get(clipId);
+  if (!path) throw new Error(`Clip ${clipId} was not staged.`);
+  return path;
+}
+
 /** Deletes least recently used staged sources not in `keep` until `bytes` fit. */
 async function makeRoom(vm: MediaVM, bytes: number, keep: Set<string>) {
   const available = async () => Number((await vm.run("df", ["-Pk", SOURCES_DIR])).trim().split("\n").at(-1)?.split(/\s+/)[3]) * 1024;
@@ -639,7 +645,7 @@ export async function stageClips(
 ): Promise<Staged> {
   const start = performance.now();
   const paths = new Map(clips.map(clip => [clip.id, sourcePath(clip)]));
-  const wanted = clips.map(clip => paths.get(clip.id)!);
+  const wanted = clips.map(clip => stagedPath(paths, clip.id));
   const sizes = await fileSizes(vm, wanted, true);
   const keep = new Set(wanted);
   const missing: DirectItem[] = [];
@@ -721,7 +727,7 @@ function prepareAnalysis(
               "0",
               ...inputFlags,
               "-i",
-              paths.get(clip.id)!,
+              stagedPath(paths, clip.id),
               "-t",
               durationSec.toFixed(6),
               "-map",
@@ -858,7 +864,7 @@ async function renderStage(
         "0",
         ...inputFlags,
         "-i",
-        paths.get(segment.clipId)!,
+        stagedPath(paths, segment.clipId),
         "-frames:v",
         String(frames),
         "-map",
@@ -894,7 +900,10 @@ async function renderStage(
     );
     log("shot-cut", performance.now() - cutStart, { shot: i + 1, shots: total, frames });
     cut++;
-    if (cut < total) progress((step = `Cut ${cut} of ${total} shots`), cutPercent());
+    if (cut < total) {
+      step = `Cut ${cut} of ${total} shots`;
+      progress(step, cutPercent());
+    }
   });
   progress("Joining shots into the final MP4", cutPercent());
   // Entries resolve relative to the list file, inside the work directory.

@@ -18,11 +18,11 @@ export async function saveOffer(projectId: string, options: { trackId: string; w
   const missing = ids.filter(id => !tracks.some(track => track.trackId === id));
   if (missing.length) throw new FatalError(`Unknown trackIds: ${missing.join(", ")}. Use trackIds returned by find_music.`);
   const trendingIds = new Set(trending.flatMap(list => list.tracks.map(track => track.trackId)));
-  const offered = tracks.map(track => ({
-    ...track,
-    why: options.find(option => option.trackId === track.trackId)!.why,
-    trending: trendingIds.has(track.trackId),
-  }));
+  const offered = tracks.map(track => {
+    const option = options.find(option => option.trackId === track.trackId);
+    if (!option) throw new FatalError(`Epidemic Sound returned a track that wasn't requested: ${track.trackId}.`);
+    return { ...track, why: option.why, trending: trendingIds.has(track.trackId) };
+  });
   const project = await loadProject(projectId);
   if (!project) throw new FatalError("This project has no clips yet. Ask the creator to attach clips first.");
   const now = Date.now();

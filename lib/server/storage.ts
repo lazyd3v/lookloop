@@ -30,7 +30,7 @@ export async function writeObject(path: string, data: string | Uint8Array, conte
 export async function readObject(path: string) {
   if (usesBlob()) {
     const result = await get(path, { access: "private", useCache: false });
-    if (!result || result.statusCode !== 200) return null;
+    if (result?.statusCode !== 200) return null;
     return new Uint8Array(await new Response(result.stream).arrayBuffer());
   }
   localOnly();
@@ -50,7 +50,7 @@ export async function objectSize(path: string) {
 export async function streamObject(path: string, range?: string) {
   if (usesBlob()) {
     const result = await get(path, { access: "private", ...(range ? { headers: { Range: range } } : {}) });
-    if (!result || result.statusCode !== 200) return null;
+    if (result?.statusCode !== 200) return null;
     return { stream: result.stream, length: result.blob.size, contentRange: result.headers.get("content-range") };
   }
   localOnly();
@@ -95,7 +95,7 @@ export async function storedObjectSize(path: string): Promise<number | null> {
 export async function writeLocalUpload(path: string, body: ReadableStream<Uint8Array>) {
   localOnly();
   const file = localPath(path);
-  const temp = file + "." + randomUUID() + ".partial";
+  const temp = `${file}.${randomUUID()}.partial`;
   await mkdir(dirname(temp), { recursive: true });
   const handle = await open(/*turbopackIgnore: true*/ temp, "wx");
   const reader = body.getReader();

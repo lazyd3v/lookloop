@@ -35,7 +35,7 @@ function sliceStream(stream: ReadableStream<Uint8Array>, skip: number, remaining
 export async function videoResponse(req: Request, path: string, options: { contentType: string; filename: string; download?: boolean }) {
   const headers = new Headers({
     "Content-Type": options.contentType,
-    "Content-Disposition": (options.download ? "attachment" : "inline") + `; filename="${options.filename}"`,
+    "Content-Disposition": `${options.download ? "attachment" : "inline"}; filename="${options.filename}"`,
     "Cache-Control": "private, no-store",
     "Accept-Ranges": "bytes",
   });

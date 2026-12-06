@@ -1,6 +1,6 @@
 import { handleUpload } from "@vercel/blob/client";
 import { randomUUID } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { authorized, validOrigin } from "@/lib/server/access";
 import { VIDEO_TYPES, validClipPath, validJobId, videoExtension } from "@/lib/server/media-paths";
 import { storedObjectSize, usesBlob, writeLocalUpload } from "@/lib/server/storage";

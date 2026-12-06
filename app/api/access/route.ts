@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { accessCookie, accessRequired, authorized, matches, password, validOrigin } from "@/lib/server/access";
 
 export function GET(req: NextRequest) {

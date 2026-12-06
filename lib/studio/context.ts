@@ -2,7 +2,7 @@ import type { Project } from "./project";
 
 /** Per-turn project state for the agent (sent as eve `clientContext`, never saved to history). */
 export function projectContext(project: Project | null) {
-  if (!project || !project.clips.length) return "Project state: no clips attached yet.";
+  if (!project?.clips.length) return "Project state: no clips attached yet.";
   const state = {
     clips: project.clips.map(clip => ({
       clipId: clip.id,

@@ -138,6 +138,7 @@ function ClipChips({ names }: { names: string[] }) {
   return (
     <ul className="chips" aria-label="Attached clips">
       {names.map((name, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list parsed from the message text; names can repeat.
         <li key={index} className="chip">
           <Icon name="film" size={15} />
           <span title={name}>{name}</span>
@@ -201,7 +202,7 @@ function MessageView({ message, live, asking }: { message: EveMessage; live: boo
     const raw = message.parts.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
     const { text, names } = splitAttachments(raw);
     return (
-      <div className={"msg msg-user" + (message.metadata?.status === "failed" ? " failed" : "")}>
+      <div className={`msg msg-user${message.metadata?.status === "failed" ? " failed" : ""}`}>
         {names.length > 0 && <ClipChips names={names} />}
         {text && <p>{text}</p>}
       </div>
@@ -219,7 +220,7 @@ function MessageView({ message, live, asking }: { message: EveMessage; live: boo
 /** Whether the latest assistant output already shows what's happening. */
 function showsProgress(messages: readonly EveMessage[]) {
   const last = messages.at(-1);
-  if (!last || last.role !== "assistant") return false;
+  if (last?.role !== "assistant") return false;
   const tail = last.parts.at(-1);
   if (!tail) return false;
   if (tail.type === "tool") return tail.state !== "completed";
@@ -282,6 +283,7 @@ export function ChatPanel({
     .trim();
   const heading = title ?? (firstPrompt ? firstPrompt.slice(0, 80) : "New edit");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: messages and busy are triggers: keep the view pinned to the bottom as they change.
   useEffect(() => {
     const el = scroller.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
@@ -328,7 +330,7 @@ export function ChatPanel({
     event?.preventDefault();
     if (!canSend) return;
     const text = input.trim();
-    const clips = ready.map(a => a.clip!);
+    const clips = ready.flatMap(a => (a.clip ? [a.clip] : []));
     setSending(true);
     setNotice("");
     pinned.current = true;

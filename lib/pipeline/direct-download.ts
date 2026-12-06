@@ -145,9 +145,9 @@ export async function downloadDirect(
   const downloadStart = performance.now();
   const rangeBytes = direct.rangeBytes ?? DEFAULT_RANGE_BYTES;
   const connections = direct.connections ?? DEFAULT_CONNECTIONS;
-  const temps = new Map(ready.map(({ item }) => [item, `${item.path}.partial-${randomUUID()}`]));
-  const ranges: Range[] = ready.flatMap(({ item, url }) =>
-    planRanges(item.clip.size, rangeBytes).map(([first, last], k) => ({ item, url, first, last, part: `${temps.get(item)}.r${k}` })),
+  const downloads = ready.map(({ item, url }) => ({ item, url, temp: `${item.path}.partial-${randomUUID()}` }));
+  const ranges: Range[] = downloads.flatMap(({ item, url, temp }) =>
+    planRanges(item.clip.size, rangeBytes).map(([first, last], k) => ({ item, url, first, last, part: `${temp}.r${k}` })),
   );
   let missing = await fetchRanges(vm, ranges, connections);
   const retried = missing.length;
@@ -167,8 +167,7 @@ export async function downloadDirect(
   });
 
   await Promise.all(
-    ready.map(async ({ item }) => {
-      const temp = temps.get(item)!;
+    downloads.map(async ({ item, temp }) => {
       const parts = ranges.filter(range => range.item === item).map(range => range.part);
       if (!failed.has(item)) {
         try {

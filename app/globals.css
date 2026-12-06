@@ -45,7 +45,7 @@ button:not(:disabled) { cursor: pointer; }
 .gate-field [data-slot="password-input"]:focus-within { border-color: var(--accent); }
 .gate-field [data-slot="password-input-control"] { flex: 1; min-width: 0; border: 0; outline: none; background: none; padding: 9px 11px; }
 .gate-card .button { width: 100%; padding: 10px; }
-.gate-error { color: var(--danger) !important; }
+.gate-card .gate-error { color: var(--danger); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; letter-spacing: -.02em; }
 .brand-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--ink); color: #fff; }
 
@@ -72,7 +72,7 @@ button:not(:disabled) { cursor: pointer; }
 .shots p { margin: 2px 0 0; font-size: 13px; }
 .shot-index { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--soft); font-size: 12px; font-weight: 650; color: var(--muted); }
 .overlay-tag { margin-left: 6px; font-size: 12px; background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 5px; }
-.caption { margin-top: 12px !important; color: var(--ink) !important; }
+.details .caption { margin-top: 12px; color: var(--ink); }
 .bin { padding: 14px 20px 20px; display: grid; gap: 14px; }
 .bin:focus-visible { outline: none; }
 .bin-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { after, NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { reportExport } from "@/lib/music/epidemic";
 import { authorized } from "@/lib/server/access";
 import { reelPath, validJobId } from "@/lib/server/media-paths";
@@ -18,13 +18,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ jobId: 
     after(async () => {
       const render = (await loadProject(projectId).catch(() => null))?.renders.find(r => r.id === jobId);
       if (render?.music)
-        await reportExport(
-          [render.music.trackId],
-          createHash("sha256")
-            .update("lookloop:" + projectId)
-            .digest("hex")
-            .slice(0, 32),
-        );
+        await reportExport([render.music.trackId], createHash("sha256").update(`lookloop:${projectId}`).digest("hex").slice(0, 32));
     });
   }
   return videoResponse(req, reelPath(jobId), {

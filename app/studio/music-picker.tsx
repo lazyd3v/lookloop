@@ -29,6 +29,7 @@ function usePreview(projectId: string) {
     audio.current?.removeAttribute("src");
     setPlaying(null);
   }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stops playback on unmount only; stop is recreated every render.
   useEffect(() => stop, []);
 
   async function toggle(trackId: string) {
@@ -40,7 +41,8 @@ function usePreview(projectId: string) {
       const response = await fetch(`/api/projects/${projectId}/music/${trackId}/preview`, { cache: "no-store" });
       const body = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
       if (!response.ok || !body.url) throw new Error(body.error ?? "The preview is unavailable.");
-      const element = (audio.current ??= new Audio());
+      if (!audio.current) audio.current = new Audio();
+      const element = audio.current;
       element.onended = () => setPlaying(null);
       if (element.canPlayType("application/vnd.apple.mpegurl")) {
         element.src = body.url;
@@ -130,7 +132,7 @@ export function MusicPicker({
           const isPlaying = preview.playing === option.id;
           const isLoading = preview.loading === option.id;
           return (
-            <li key={option.id} className={"music-option" + (picked === option.id ? " picked" : "")}>
+            <li key={option.id} className={`music-option${picked === option.id ? " picked" : ""}`}>
               <Toggle
                 className="music-play"
                 pressed={isPlaying}
@@ -138,7 +140,10 @@ export function MusicPicker({
                 aria-label={`Preview ${option.label}`}
                 disabled={!track}
               >
-                {track?.coverUrl && <img src={track.coverUrl} alt="" width={52} height={52} />}
+                {track?.coverUrl && (
+                  // biome-ignore lint/performance/noImgElement: a 52px remote cover; next/image would need remotePatterns and the image optimizer for it.
+                  <img src={track.coverUrl} alt="" width={52} height={52} />
+                )}
                 <span className="music-play-icon">
                   {isLoading ? <span className="spinner" /> : <Icon name={isPlaying ? "stop" : "play"} size={16} />}
                 </span>

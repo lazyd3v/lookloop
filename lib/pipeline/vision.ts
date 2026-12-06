@@ -135,7 +135,7 @@ async function readCachedBlob(key: string, signal: AbortSignal) {
       useCache: false,
       abortSignal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
     });
-    if (!record || record.statusCode !== 200 || record.blob.size > 16_384) return undefined;
+    if (record?.statusCode !== 200 || record.blob.size > 16_384) return undefined;
     const parsed = cacheRecordSchema.parse(await new Response(record.stream).json());
     return parsed.expires > Date.now() ? parsed : undefined;
   } catch {

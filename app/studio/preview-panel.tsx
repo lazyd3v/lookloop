@@ -56,6 +56,7 @@ function RenderDetails({ render, clips }: { render: Render; clips: Clip[] }) {
       </div>
       <ol className="shots">
         {render.segments.map((segment, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a render's shot list is fixed and can repeat the same clip and window.
           <li key={index}>
             <span className="shot-index">{index + 1}</span>
             <div>
@@ -152,7 +153,7 @@ export function PreviewPanel({
               {[...renders].reverse().map((item, index) => (
                 <ListboxItem key={item.id} value={`render:${item.id}`} className="bin-item">
                   <span className="thumb portrait">
-                    <video src={item.videoUrl + "#t=0.5"} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} />
+                    <video src={`${item.videoUrl}#t=0.5`} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} />
                   </span>
                   <span className="bin-label">
                     <strong>{item.title}</strong>
@@ -170,7 +171,7 @@ export function PreviewPanel({
               {clips.map(item => (
                 <ListboxItem key={item.id} value={`clip:${item.id}`} className="bin-item">
                   <span className="thumb">
-                    <video src={item.url + "#t=0.5"} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} />
+                    <video src={`${item.url}#t=0.5`} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} />
                   </span>
                   <span className="bin-label">
                     <strong title={item.name}>{item.name}</strong>

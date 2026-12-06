@@ -29,6 +29,7 @@ export default function Home() {
     }
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once on mount; check is recreated every render.
   useEffect(() => {
     void check();
   }, []);

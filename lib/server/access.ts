@@ -6,9 +6,7 @@ const lifetime = 60 * 60 * 24;
 export const password = () => process.env.LOOKLOOP_PASSWORD || "";
 export const accessRequired = () => !!password() || process.env.VERCEL === "1";
 function signature(expiry: number) {
-  return createHmac("sha256", password())
-    .update("lookloop-access:" + expiry)
-    .digest("hex");
+  return createHmac("sha256", password()).update(`lookloop-access:${expiry}`).digest("hex");
 }
 export function matches(a: string, b: string) {
   const left = Buffer.from(a),
