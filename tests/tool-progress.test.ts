@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseProgress } from "../lib/studio/progress-label";
 import { progressLabel, withProgress } from "../lib/studio/tools";
 
 async function collect<T>(iterable: AsyncIterable<T>) {
@@ -27,4 +28,23 @@ test("progressLabel reads running steps only", () => {
   assert.equal(progressLabel({ status: "running", step: "Cutting shot 2 of 4" }), "Cutting shot 2 of 4");
   assert.equal(progressLabel({ status: "done", renderId: "x" }), undefined);
   assert.equal(progressLabel(null), undefined);
+});
+
+test("withProgress carries the percent across steps and only lets it rise below 100", async () => {
+  const updates = await collect(withProgress(async report => {
+    report("Staging");
+    report(undefined, 12.7);
+    report("Proxy for clip 1");
+    report(undefined, 5);
+    report(undefined, 12.9);
+    report(undefined, 140);
+  }));
+  assert.deepEqual(updates.map(progressLabel), [
+    "Staging", "Staging · 12%", "Proxy for clip 1 · 12%", "Proxy for clip 1 · 99%",
+  ]);
+});
+
+test("parseProgress splits a trailing percent from the step", () => {
+  assert.deepEqual(parseProgress("Cut 3 of 9 shots · 41%"), { step: "Cut 3 of 9 shots", percent: 41 });
+  assert.deepEqual(parseProgress("Rendering “50% off · sale”"), { step: "Rendering “50% off · sale”" });
 });

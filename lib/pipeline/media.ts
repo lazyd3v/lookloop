@@ -49,8 +49,11 @@ type LoadSource = (source: SourceClip) => Promise<ClipStream>;
 export type MediaSource = SourceClip & { size?: number };
 export type MediaMode = "sandbox" | "local";
 type Mode = MediaMode;
-/** Optional human-readable progress for long media steps. Never receives media or paths. */
-export type MediaProgress = (step: string) => void;
+/**
+ * Optional human-readable progress for long media steps, with the operation's
+ * overall percent done where this module knows it. Never receives media or paths.
+ */
+export type MediaProgress = (step: string, percent?: number) => void;
 const noProgress: MediaProgress = () => {};
 export type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
 export type PreparedClip = ClipMetadata & { analysisParts: () => AsyncIterable<AnalysisPart> };
@@ -546,7 +549,9 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
   });
   const total = shots.length;
   let cut = 0;
-  progress(`Cutting ${total} shot${total === 1 ? "" : "s"}`);
+  // Cutting spans 5–95% of a render; joining and saving take the rest.
+  const cutPercent = (n: number) => 5 + 90 * n / total;
+  progress(`Cutting ${total} shot${total === 1 ? "" : "s"}`, cutPercent(0));
   await runLimited(shots, RENDER_CONCURRENCY, async ({ i, segment, frames, file }) => {
     const filter = [
       "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
@@ -570,9 +575,9 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
     ]);
     log("shot-cut", performance.now() - cutStart, { shot: i + 1, shots: total, frames });
     cut++;
-    if (cut < total) progress(`Cut ${cut} of ${total} shots`);
+    if (cut < total) progress(`Cut ${cut} of ${total} shots`, cutPercent(cut));
   });
-  progress("Joining shots into the final MP4");
+  progress("Joining shots into the final MP4", cutPercent(total));
   // Entries resolve relative to the list file, inside the work directory.
   await vm.write(`${workDir}/concat.txt`, Buffer.from(shots.map(({ file }) => `file '${file}'\n`).join("")));
   return timed(log, "join", async () => {

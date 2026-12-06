@@ -117,6 +117,12 @@ button:not(:disabled) { cursor: pointer; }
 .task-body { display: grid; min-width: 0; }
 .task-body small { color: var(--faint); font-size: 12px; }
 .task-error .task-body small { color: var(--danger); opacity: .85; }
+.task-progress { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.task-progress progress { width: 160px; height: 3px; appearance: none; border: 0; background: var(--line); border-radius: 3px; overflow: hidden; }
+.task-progress progress::-webkit-progress-bar { background: var(--line); }
+.task-progress progress::-webkit-progress-value { background: var(--accent); transition: width .4s ease; }
+.task-progress progress::-moz-progress-bar { background: var(--accent); }
+.task-progress small { font-variant-numeric: tabular-nums; }
 .spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

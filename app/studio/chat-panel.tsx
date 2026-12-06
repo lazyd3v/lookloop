@@ -5,6 +5,7 @@ import { useEveAgent } from "eve/react";
 import { activeTurn } from "eve/events";
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_CLIPS_PER_MESSAGE } from "@/lib/server/media-paths";
+import { parseProgress } from "@/lib/studio/progress-label";
 import { PROJECT_HEADER } from "@/lib/studio/session";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
@@ -63,11 +64,16 @@ function Task({ part }: { part: EveToolPart }) {
   const detail = failed
     ? part.state === "cancelled" ? "Stopped" : part.error?.message?.replace(/https?:\/\/\S+/gi, "[url]")
     : part.label !== title ? part.label : undefined;
+  const { step, percent } = running && detail ? parseProgress(detail) : { step: detail, percent: undefined };
   return <div className={`task task-${running ? "in_progress" : failed ? "error" : "complete"}`} role="status">
     <span className="task-icon">{running ? <span className="spinner" /> : <Icon name={failed ? "alert" : "check"} size={15} />}</span>
     <div className="task-body">
       <span className={running ? "shimmer" : undefined}>{title}</span>
-      {detail && <small>{detail}</small>}
+      {step && <small>{step}</small>}
+      {percent !== undefined && <span className="task-progress">
+        <progress max={100} value={percent} aria-label={`${title}: ${percent}% done`} />
+        <small>{percent}%</small>
+      </span>}
     </div>
   </div>;
 }

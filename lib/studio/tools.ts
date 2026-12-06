@@ -2,16 +2,22 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { z } from "zod";
-import { analyzeSources, renderReel, type DirectSource, type MediaMode } from "../pipeline/media";
+import { analyzeSources, renderReel, type DirectSource, type MediaMode, type PreparedClip } from "../pipeline/media";
 import { validatePlan, type ClipMetadata, type SourceClip } from "../pipeline/plan";
 import { analyzeVisuals, resolveAnalysisModel, type ClipAnalysis } from "../pipeline/vision";
 import { reelPath } from "../server/media-paths";
 import { presignedReadUrl, streamObject, usesBlob, writeObject } from "../server/storage";
 import { stageLogger, timed } from "../pipeline/timing";
 import { loadProject, saveProject, type Project } from "./project";
+import { formatProgress } from "./progress-label";
 
 /** Progress snapshot a tool yields while it works. Only the final yield reaches the model. */
-export type ToolProgress = { status: "running"; step: string };
+export type ToolProgress = { status: "running"; step: string; percent?: number };
+/**
+ * Reports a step and/or the overall percent done. An omitted value keeps the
+ * last one; the percent only rises and stays below 100 until the tool returns.
+ */
+export type ProgressReport = (step: string | undefined, percent?: number) => void;
 
 function mediaMode(): { mode: MediaMode; synthetic: boolean; direct?: DirectSource } {
   const local = process.env.VERCEL !== "1" && process.env.LOOKLOOP_LOCAL_FFMPEG === "1";
@@ -37,20 +43,56 @@ async function loadSource(clip: SourceClip) {
  * Runs `work` and yields each progress step it reports as it happens, then
  * returns its result. Lets a tool stream "what's happening right now".
  */
-export async function* withProgress<T>(work: (report: (step: string) => void) => Promise<T>): AsyncGenerator<ToolProgress, T> {
-  const queue: string[] = [];
+export async function* withProgress<T>(work: (report: ProgressReport) => Promise<T>): AsyncGenerator<ToolProgress, T> {
+  const queue: ToolProgress[] = [];
   let wake: (() => void) | undefined;
   let settled = false;
-  const outcome = work(step => { queue.push(step); wake?.(); })
+  let step = "";
+  let percent: number | undefined;
+  const report: ProgressReport = (nextStep, nextPercent) => {
+    const rounded = nextPercent === undefined ? percent : Math.max(percent ?? 0, Math.min(99, Math.floor(nextPercent)));
+    if ((nextStep ?? step) === step && rounded === percent) return;
+    step = nextStep ?? step;
+    percent = rounded;
+    if (!step) return;
+    queue.push({ status: "running", step, ...(percent !== undefined && { percent }) });
+    wake?.();
+  };
+  const outcome = work(report)
     .finally(() => { settled = true; wake?.(); });
   outcome.catch(() => {}); // Rethrown below; avoid an unhandled rejection while yielding.
   for (;;) {
-    while (queue.length) yield { status: "running", step: queue.shift()! };
+    while (queue.length) yield queue.shift()!;
     if (settled) break;
     await new Promise<void>(resolve => { wake = resolve; });
     wake = undefined;
   }
   return await outcome;
+}
+
+/** Share of a window's analysis time spent making its proxy; the model call takes the rest. */
+const PROXY_SHARE = 0.3;
+
+/**
+ * Reports analysis progress as a share of the footage seconds processed, so
+ * long clips weigh more. A window counts partly once its proxy is ready and
+ * fully once the consumer asks for the next one, i.e. after its model call.
+ */
+function trackAnalysis(prepared: PreparedClip[], report: ProgressReport): PreparedClip[] {
+  const total = prepared.reduce((sum, clip) => sum + clip.durationSec, 0) || 1;
+  let done = 0;
+  const advance = (seconds: number) => { done += seconds; report(undefined, 100 * done / total); };
+  report(undefined, 0);
+  return prepared.map(clip => ({
+    ...clip,
+    async *analysisParts() {
+      for await (const part of clip.analysisParts()) {
+        advance(part.durationSec * PROXY_SHARE);
+        yield part;
+        advance(part.durationSec * (1 - PROXY_SHARE));
+      }
+    },
+  }));
 }
 
 async function requireProject(projectId: string): Promise<Project> {
@@ -125,7 +167,7 @@ export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }:
       return analyzeSources(wanted, loadSource, async prepared => {
         if (synthetic) return prepared.map(syntheticAnalysis);
         report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
-        return analyzeVisuals(prepared, abortSignal, log);
+        return analyzeVisuals(trackAnalysis(prepared, report), abortSignal, log);
       }, mode, { progress: report, workspace: projectId, direct, log });
     });
     await timed(log, "save", async () => {
@@ -179,7 +221,7 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   yield* withProgress(async report => {
     abortSignal?.throwIfAborted();
     const bytes = await renderReel(used, plan, loadSource, mode, { progress: report, workspace: projectId, direct, log });
-    report("Saving the render");
+    report("Saving the render", 98);
     await timed(log, "save", () => writeObject(reelPath(renderId), bytes, "video/mp4"), { bytes: bytes.length });
   });
   log("done", performance.now() - started, { shots: plan.segments.length, clips: used.length });
@@ -198,6 +240,7 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
 
 /** Activity text shown in the chat for a tool's progress snapshot or result. */
 export function progressLabel(output: unknown): string | undefined {
-  const value = output as { status?: string; step?: unknown } | null;
-  return value?.status === "running" && typeof value.step === "string" ? value.step : undefined;
+  const value = output as { status?: string; step?: unknown; percent?: unknown } | null;
+  if (value?.status !== "running" || typeof value.step !== "string") return undefined;
+  return formatProgress(value.step, typeof value.percent === "number" ? value.percent : undefined);
 }
