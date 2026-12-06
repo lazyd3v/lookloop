@@ -89,7 +89,7 @@ const segmentInput = z.object({
 export const renderInput = z.object({
   title: z.string().min(1).max(64).describe("Short title for this cut."),
   summary: z.string().min(1).max(320).describe("One or two sentences on what the edit does."),
-  segments: z.array(segmentInput).min(1).max(20).describe("Shots in playback order."),
+  segments: z.array(segmentInput).min(1).max(30).describe("Shots in playback order."),
   caption: z.string().max(250).optional().describe("Optional social caption."),
   decisions: z.array(z.string().min(1).max(180)).max(5).optional().describe("Optional key editing decisions."),
 });

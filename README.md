@@ -45,7 +45,7 @@ Only the compressed analysis proxies go through
 AI Gateway; the render uses the original inputs. Long sources are split into
 continuous windows of up to 120 seconds for analysis, and their timestamps
 are translated back to the original clip. Each window uses a requested 3 fps
-and low media resolution, with up to 2,700 output tokens and no SDK retries.
+and low media resolution, with up to 4,000 output tokens and no SDK retries.
 Cost and processing time grow with the amount of footage. Long jobs can still
 hit the current server function or sandbox timeout. Actual Gateway cost depends
 on routing, provider usage and audio, plus the chat agent's own calls.
