@@ -10,7 +10,7 @@ export function normalizeWindow(window: TimeWindow, duration: number): TimeWindo
   return endSec > startSec ? { startSec, endSec } : undefined;
 }
 
-export function unionWindows(windows: TimeWindow[], duration: number): TimeWindow[] {
+function unionWindows(windows: TimeWindow[], duration: number): TimeWindow[] {
   const normalized = windows
     .flatMap(window => {
       const range = normalizeWindow(window, duration);

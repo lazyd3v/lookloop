@@ -45,30 +45,3 @@ export function saveDraft(storage: Pick<Storage, "setItem">, draft: ClipDraft) {
     return false;
   }
 }
-
-const fileStore = "pending";
-function openFiles(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("lookloop-pending-clips", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(fileStore);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error("Pending file storage is blocked."));
-  });
-}
-async function fileOp<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await openFiles();
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(fileStore, mode);
-      const req = action(tx.objectStore(fileStore));
-      tx.oncomplete = () => resolve(req.result);
-      tx.onabort = tx.onerror = () => reject(tx.error ?? req.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-export const pendingFile = (id: string) => fileOp<unknown>("readonly", store => store.get(id));
-export const savePendingFile = (id: string, file: File) => fileOp("readwrite", store => store.put(file, id));
-export const removePendingFile = (id: string) => fileOp("readwrite", store => store.delete(id));

@@ -7,7 +7,7 @@ import { fetchAudio, requestDownloadLink, type MusicTrack } from "./epidemic";
  * `music/<trackId>.mp3`. Epidemic Sound charges for every download call, so
  * a track already in storage is never downloaded again.
  */
-export async function hasStoredTrack(trackId: string): Promise<boolean> {
+async function hasStoredTrack(trackId: string): Promise<boolean> {
   return ((await storedObjectSize(musicPath(trackId))) ?? 0) > 0;
 }
 

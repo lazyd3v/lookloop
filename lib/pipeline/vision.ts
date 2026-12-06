@@ -7,7 +7,7 @@ import type { ClipMetadata } from "./plan";
 import { cleanWindows, normalizeWindow, timeWindowSchema } from "./timeline";
 import { noStageLog, type StageLog } from "./timing";
 
-export const ANALYSIS_MODEL = "google/gemini-4-hydrogen";
+const ANALYSIS_MODEL = "google/gemini-4-hydrogen";
 const supportedModels = [ANALYSIS_MODEL, "google/gemini-3-flash", "google/gemini-3.1-flash-lite", "google/gemini-3.8-flash"] as const;
 const analysisModelSchema = z.enum(supportedModels);
 

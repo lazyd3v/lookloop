@@ -23,8 +23,8 @@ export type DirectItem = { clip: SourceClip & { size: number }; index: number; p
 // Measured in a 4-vCPU sandbox on a 906 MB blob: one stream reaches about
 // 60 MB/s; 16 parallel ranges reach about 260 MB/s. Ranges are small enough
 // to keep all connections busy across several clips at once.
-export const DEFAULT_RANGE_BYTES = 32 * 1024 ** 2;
-export const DEFAULT_CONNECTIONS = 16;
+const DEFAULT_RANGE_BYTES = 32 * 1024 ** 2;
+const DEFAULT_CONNECTIONS = 16;
 
 /** Inclusive byte ranges covering `size` bytes in `rangeBytes` steps. */
 export function planRanges(size: number, rangeBytes: number): [number, number][] {

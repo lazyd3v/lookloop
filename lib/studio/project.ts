@@ -11,7 +11,7 @@ import { readObject, storedObjectSize, writeObject } from "../server/storage";
  */
 const uuid = z.string().refine(validJobId);
 
-export const attachedClipSchema = z
+const attachedClipSchema = z
   .object({
     id: uuid,
     name: z
@@ -53,9 +53,8 @@ export type MusicCandidate = z.infer<typeof candidateSchema>;
 
 /** The track the creator picked. Its MP3 is stored once at `musicPath(trackId)`. */
 const soundtrackSchema = trackSchema.extend({ chosenAt: z.number() });
-export type Soundtrack = z.infer<typeof soundtrackSchema>;
 
-export const renderSchema = z.object({
+const renderSchema = z.object({
   id: uuid,
   title: z.string(),
   summary: z.string(),
@@ -66,7 +65,6 @@ export const renderSchema = z.object({
   createdAt: z.number(),
   music: z.object({ trackId: uuid, title: z.string(), artist: z.string(), startSec: z.number() }).optional(),
 });
-export type ProjectRender = z.infer<typeof renderSchema>;
 
 const projectSchema = z.object({
   id: uuid,

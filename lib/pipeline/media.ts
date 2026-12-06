@@ -56,7 +56,7 @@ type Mode = MediaMode;
  */
 export type MediaProgress = (step: string, percent?: number) => void;
 const noProgress: MediaProgress = () => {};
-export type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
+type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
 /** `onEncoded` receives how many seconds of the window being encoded are done. */
 export type PreparedClip = ClipMetadata & { analysisParts: (onEncoded?: (seconds: number) => void) => AsyncIterable<AnalysisPart> };
 export type { DirectSource } from "./direct-download";
@@ -113,7 +113,7 @@ export class UnreadableClipError extends Error {
   }
 }
 
-export class MediaSetupError extends Error {
+class MediaSetupError extends Error {
   constructor(cause: unknown) {
     super("The video processor could not initialize.", { cause });
     this.name = "MediaSetupError";
