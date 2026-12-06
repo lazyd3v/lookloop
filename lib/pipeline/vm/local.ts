@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { hashOf, type MediaVM } from "./media-vm";
+import { CommandFailedError, hashOf, type MediaVM } from "./media-vm";
 import { validatedSource } from "./source-parts";
 
 const exec = promisify(execFile);
@@ -18,8 +18,16 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
     kind: "local",
     ...(allowEgress && { allowEgress }),
     async run(program, args, onStdout) {
-      if (!onStdout) return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
-      return streamLocal(program, args, dir, onStdout);
+      if (onStdout) return streamLocal(program, args, dir, onStdout);
+      try {
+        return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+      } catch (error) {
+        // A numeric code means the program ran and exited non-zero. A string code
+        // (ENOENT, output too large) or a kill signal means it could not finish.
+        const { code, stderr } = error as { code?: unknown; stderr?: unknown };
+        if (typeof code === "number") throw new CommandFailedError(program, code, typeof stderr === "string" ? stderr.slice(-4000) : "");
+        throw error;
+      }
     },
     read: file => readFile(join(dir, file)),
     write: (file, data) => writeFile(join(dir, file), data),
@@ -50,9 +58,11 @@ function streamLocal(program: string, args: string[], cwd: string, onStdout: (te
       stderr = (stderr + text).slice(-4000);
     });
     child.on("error", reject);
-    child.on("close", code =>
-      code === 0 ? resolve(stdout) : reject(new Error(`${program} exited with code ${code}.${stderr && ` ${stderr.trim()}`}`)),
-    );
+    child.on("close", (code, signal) => {
+      if (code === 0) resolve(stdout);
+      else if (code !== null) reject(new CommandFailedError(program, code, stderr));
+      else reject(new Error(`${program} was stopped by ${signal}.`));
+    });
   });
 }
 

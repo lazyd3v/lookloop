@@ -4,7 +4,7 @@ import { downloadDirect, fileSizes, type DirectItem, type DirectSource } from ".
 import { inputFlags, parseNumber } from "./ffmpeg";
 import { checkClips, type ClipMetadata, type SourceClip } from "./plan";
 import { mbPerSecond, noProgress, noStageLog, type MediaProgress, type StageLog } from "./timing";
-import { hashOf, type ClipStream, type MediaVM } from "./vm/media-vm";
+import { CommandFailedError, hashOf, type ClipStream, type MediaVM } from "./vm/media-vm";
 
 export type LoadSource = (source: SourceClip) => Promise<ClipStream>;
 /** A source to stage. A known size lets a warm VM verify its copy and make room for it. */
@@ -20,8 +20,8 @@ export type MediaOptions = {
 };
 
 export class UnreadableClipError extends Error {
-  constructor(name: string) {
-    super(`“${name.replace(/[“”]/g, '"')}” couldn’t be read. Try re-exporting it as an H.264 MP4.`);
+  constructor(name: string, options?: ErrorOptions) {
+    super(`“${name.replace(/[“”]/g, '"')}” couldn’t be read. Try re-exporting it as an H.264 MP4.`, options);
     this.name = "UnreadableClipError";
   }
 }
@@ -65,28 +65,35 @@ const STALE_PARTIAL_MINUTES = 60;
 type StageOptions = Pick<MediaOptions, "progress" | "direct" | "log">;
 
 async function probeClip(vm: MediaVM, clip: MediaSource, path: string): Promise<ClipMetadata> {
+  let output: string;
   try {
-    const probe = JSON.parse(
-      await vm.run("ffprobe", [
-        "-v",
-        "error",
-        ...inputFlags,
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,duration:format=duration",
-        "-of",
-        "json",
-        path,
-      ]),
-    ) as { streams?: Array<{ width?: number; height?: number; duration?: string }>; format?: { duration?: string } };
-    const video = probe.streams?.[0];
-    const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
-    if (!video?.width || !video?.height || !duration) throw new Error("Unsupported clip.");
-    return { id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: duration, width: video.width, height: video.height };
-  } catch {
-    throw new UnreadableClipError(clip.name);
+    output = await vm.run("ffprobe", [
+      "-v",
+      "error",
+      ...inputFlags,
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      "stream=width,height,duration:format=duration",
+      "-of",
+      "json",
+      path,
+    ]);
+  } catch (cause) {
+    // Only ffprobe rejecting the file says anything about the clip; a VM or
+    // transport failure is passed on as it is.
+    throw cause instanceof CommandFailedError ? new UnreadableClipError(clip.name, { cause }) : cause;
   }
+  let probe: { streams?: Array<{ width?: number; height?: number; duration?: string }>; format?: { duration?: string } };
+  try {
+    probe = JSON.parse(output);
+  } catch (cause) {
+    throw new UnreadableClipError(clip.name, { cause });
+  }
+  const video = probe.streams?.[0];
+  const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
+  if (!video?.width || !video?.height || !duration) throw new UnreadableClipError(clip.name);
+  return { id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: duration, width: video.width, height: video.height };
 }
 
 /**

@@ -1,7 +1,7 @@
 // Vercel Sandbox as the media VM: setup, the network policy that keeps private
 // inputs from leaving it, and the per-project warm sandbox. Review together.
 import { randomUUID } from "node:crypto";
-import { hashOf, OVERLAY_FONT, type MediaVM } from "./media-vm";
+import { CommandFailedError, hashOf, OVERLAY_FONT, type MediaVM } from "./media-vm";
 import { stageSourceParts } from "./source-parts";
 
 // Only needed for local experimentation or deployments without a prepared image.
@@ -64,14 +64,14 @@ function sandboxRunner(sandbox: SandboxInstance): RunInSandbox {
         }
       }
       const finished = await running.wait();
-      if (finished.exitCode !== 0) throw new Error(`Sandbox ${program} exited with code ${finished.exitCode}.`);
+      if (finished.exitCode !== 0) throw new CommandFailedError(`Sandbox ${program}`, finished.exitCode);
       return stdout;
     }
     const command = await sandbox.runCommand(params);
     if (command.exitCode !== 0) {
       if (program === "apt-get")
         console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
-      throw new Error(`Sandbox ${program} exited with code ${command.exitCode}.`);
+      throw new CommandFailedError(`Sandbox ${program}`, command.exitCode);
     }
     return command.stdout();
   };

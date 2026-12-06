@@ -4,7 +4,7 @@ import { ffFlags, ffmpegTracked, inputFlags } from "./ffmpeg";
 import type { ClipMetadata } from "./plan";
 import { stagedPath, UnreadableClipError, type Staged } from "./staging";
 import { noProgress, noStageLog } from "./timing";
-import type { MediaVM } from "./vm/media-vm";
+import { CommandFailedError, type MediaVM } from "./vm/media-vm";
 
 type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
 /** `onEncoded` receives how many seconds of the window being encoded are done. */
@@ -32,8 +32,8 @@ export function prepareAnalysis(
             ? `Making an analysis proxy for clip ${i + 1} of ${metadata.length}`
             : `Making an analysis proxy for clip ${i + 1} of ${metadata.length} (part ${part + 1} of ${windows})`,
         );
+        const proxyStart = performance.now();
         try {
-          const proxyStart = performance.now();
           await ffmpegTracked(
             vm,
             [
@@ -90,13 +90,16 @@ export function prepareAnalysis(
             durationSec,
             onEncoded && (fraction => onEncoded(fraction * durationSec)),
           );
-          const video = await vm.read(out);
-          await vm.run("rm", ["--", out]);
-          log("proxy-encoded", performance.now() - proxyStart, { clip: i + 1, part: part + 1, parts: windows, bytes: video.length });
-          yield { startSec, durationSec, video };
-        } catch {
-          throw new UnreadableClipError(clip.name);
+        } catch (cause) {
+          // Only ffmpeg rejecting the file says anything about the clip.
+          throw cause instanceof CommandFailedError ? new UnreadableClipError(clip.name, { cause }) : cause;
         }
+        const video = await vm.read(out);
+        // The proxy is already in memory. If it can't be deleted, the next window
+        // overwrites it and the work directory is removed when the operation ends.
+        await vm.run("rm", ["--", out]).catch(() => undefined);
+        log("proxy-encoded", performance.now() - proxyStart, { clip: i + 1, part: part + 1, parts: windows, bytes: video.length });
+        yield { startSec, durationSec, video };
       }
     },
   }));
