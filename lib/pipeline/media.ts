@@ -33,7 +33,11 @@ type MediaVM = {
 };
 type ClipStream = AsyncIterable<Uint8Array>;
 type LoadSource = (source: SourceClip) => Promise<ClipStream>;
-type Mode = "sandbox" | "local";
+export type MediaMode = "sandbox" | "local";
+type Mode = MediaMode;
+/** Optional human-readable progress for long media steps. Never receives media or paths. */
+export type MediaProgress = (step: string) => void;
+const noProgress: MediaProgress = () => {};
 export type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
 export type PreparedClip = ClipMetadata & { analysisParts: () => AsyncIterable<AnalysisPart> };
 
@@ -224,10 +228,11 @@ const parseNumber = (n: unknown) => {
   return Number.isFinite(number) && number > 0 ? number : undefined;
 };
 
-async function stageClips(vm: MediaVM, clips: SourceClip[], load: LoadSource): Promise<ClipMetadata[]> {
+async function stageClips(vm: MediaVM, clips: SourceClip[], load: LoadSource, progress = noProgress): Promise<ClipMetadata[]> {
   const output: ClipMetadata[] = [];
   for (const [i, clip] of clips.entries()) {
     const path = inputName(i);
+    progress(`Loading clip ${i + 1} of ${clips.length} into the editor`);
     // Transfer and decode errors are distinct in logs.
     await vm.writeSource(path, await load(clip));
     try {
@@ -247,7 +252,7 @@ async function stageClips(vm: MediaVM, clips: SourceClip[], load: LoadSource): P
   return output;
 }
 
-function prepareAnalysis(vm: MediaVM, metadata: ClipMetadata[]): PreparedClip[] {
+function prepareAnalysis(vm: MediaVM, metadata: ClipMetadata[], progress = noProgress): PreparedClip[] {
   // Split long sources into equally sized continuous windows so no short tail
   // is lost. Produce proxies on demand to bound memory, not source duration.
   return metadata.map((clip, i) => ({
@@ -258,6 +263,9 @@ function prepareAnalysis(vm: MediaVM, metadata: ClipMetadata[]): PreparedClip[] 
       for (let part = 0; part < windows; part++) {
         const startSec = clip.durationSec * (part / windows);
         const durationSec = clip.durationSec * ((part + 1) / windows) - startSec;
+        progress(windows === 1
+          ? `Making an analysis proxy for clip ${i + 1} of ${metadata.length}`
+          : `Making an analysis proxy for clip ${i + 1} of ${metadata.length} (part ${part + 1} of ${windows})`);
         try {
           await vm.run("ffmpeg", [
             ...ffFlags, "-ss", startSec.toFixed(6), "-threads", "0", ...inputFlags, "-i", inputName(i),
@@ -279,13 +287,14 @@ function prepareAnalysis(vm: MediaVM, metadata: ClipMetadata[]): PreparedClip[] 
   }));
 }
 
-async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan): Promise<Buffer> {
+async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan, progress = noProgress): Promise<Buffer> {
   const validated = validatePlan(plan, metadata);
   const parts: string[] = [];
   let timelineSec = 0;
   let timelineFrames = 0;
   for (const [i, segment] of validated.segments.entries()) {
     const sourceIndex = metadata.findIndex(c => c.id === segment.clipId);
+    progress(`Cutting shot ${i + 1} of ${validated.segments.length}`);
     timelineSec += segment.endSec - segment.startSec;
     const nextFrame = Math.max(timelineFrames + 1, Math.round(timelineSec * 30));
     const frames = nextFrame - timelineFrames;
@@ -312,6 +321,7 @@ async function renderStage(vm: MediaVM, metadata: ClipMetadata[], plan: ReelPlan
     ]);
     parts.push(out);
   }
+  progress("Joining shots into the final MP4");
   await vm.write("concat.txt", Buffer.from(parts.map(name => `file '${name}'\n`).join("")));
   await vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", "concat.txt", "-c", "copy", "-movflags", "+faststart", "reel.mp4"]);
   return vm.read("reel.mp4");
@@ -326,8 +336,21 @@ async function withMediaVM<T>(mode: Mode, fn: (vm: MediaVM) => Promise<T>): Prom
   }
 }
 
-export async function renderReel(clips: SourceClip[], plan: ReelPlan, load: LoadSource, mode: Mode = "sandbox"): Promise<Buffer> {
-  return withMediaVM(mode, async vm => renderStage(vm, await stageClips(vm, clips, load), plan));
+/**
+ * Stages the sources once and keeps the media VM alive while `analyze` pulls
+ * analysis proxies on demand (long clips are split into windows lazily).
+ */
+export async function analyzeSources<T>(
+  clips: SourceClip[], load: LoadSource, analyze: (prepared: PreparedClip[]) => Promise<T>,
+  mode: Mode = "sandbox", progress = noProgress,
+): Promise<T> {
+  progress("Starting the video processor");
+  return withMediaVM(mode, async vm => analyze(prepareAnalysis(vm, await stageClips(vm, clips, load, progress), progress)));
+}
+
+export async function renderReel(clips: SourceClip[], plan: ReelPlan, load: LoadSource, mode: Mode = "sandbox", progress = noProgress): Promise<Buffer> {
+  progress("Starting the video processor");
+  return withMediaVM(mode, async vm => renderStage(vm, await stageClips(vm, clips, load, progress), plan, progress));
 }
 
 // Keep media in a single short-lived sandbox instead of retransferring it between phases.

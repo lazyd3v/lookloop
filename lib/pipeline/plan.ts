@@ -14,9 +14,10 @@ export const reelPlanSchema = z.object({
     overlay: z.string().max(36),
     reason: z.string().min(1).max(180),
   })).nonempty(),
-  caption: z.string().min(1).max(250),
+  caption: z.string().max(250).default(""),
 });
-export type ReelPlan = z.infer<typeof reelPlanSchema>;
+export type ReelPlan = z.output<typeof reelPlanSchema>;
+export type ReelPlanInput = z.input<typeof reelPlanSchema>;
 
 export type ClipCutConstraints = { clipId: string; usableWindows: TimeWindow[]; avoidWindows: TimeWindow[] };
 

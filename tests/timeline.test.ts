@@ -71,6 +71,8 @@ test("accepts clean cuts from one or more sources without a minimum duration", (
     .map(range => ({ ...plan.segments[0], ...range }));
   assert.doesNotThrow(() => validatePlan({ ...plan, segments: singleSource }, longerClips.slice(0, 1), timelines));
   assert.doesNotThrow(() => validatePlan({ ...plan, segments: [{ ...singleSource[0], endSec: 1.2 }] }, longerClips, timelines));
+  // The third clip has no usable footage, so any cut from it is rejected.
+  assert.throws(() => validatePlan({ ...plan, segments: [{ ...segments[0], clipId: longerClips[2].id }] }, longerClips, timelines), /usable window/);
 });
 
 test("accepts more than six sources and more than ten cuts without a runtime cap", () => {

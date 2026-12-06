@@ -8,22 +8,25 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:media": "node --import tsx --test tests/media.test.ts tests/large-media.test.ts tests/timeline.test.ts",
-    "test:ui": "node --import tsx --test tests/clip-draft.test.ts tests/reel-catalog.test.ts tests/reel-renderer.test.tsx"
+    "test:ui": "node --import tsx --test tests/clip-draft.test.ts tests/chat-stream.test.ts"
   },
   "engines": {
     "node": "24.x"
   },
   "dependencies": {
-    "@json-render/core": "0.23.1",
-    "@json-render/react": "0.23.1",
+    "@ai-sdk/react": "4.0.196",
+    "@chat-adapter/state-memory": "4.45.0",
+    "@chat-adapter/state-redis": "4.45.0",
+    "@chat-adapter/web": "4.45.0",
     "@vercel/blob": "2.9.0",
-    "@vercel/oidc": "4.0.9",
     "@vercel/sandbox": "4.0.0",
     "ai": "7.0.177",
-    "eve": "1.0.2",
+    "chat": "4.45.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
