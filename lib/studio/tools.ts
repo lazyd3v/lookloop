@@ -75,8 +75,9 @@ const PROXY_SHARE = 0.3;
 
 /**
  * Reports analysis progress as a share of the footage seconds processed, so
- * long clips weigh more. A window counts partly once its proxy is ready and
- * fully once the consumer asks for the next one, i.e. after its model call.
+ * long clips weigh more. A window's proxy encode fills its first share live
+ * from ffmpeg; the rest counts once the consumer asks for the next window,
+ * i.e. after its model call.
  */
 function trackAnalysis(prepared: PreparedClip[], report: ProgressReport): PreparedClip[] {
   const total = prepared.reduce((sum, clip) => sum + clip.durationSec, 0) || 1;
@@ -86,10 +87,13 @@ function trackAnalysis(prepared: PreparedClip[], report: ProgressReport): Prepar
   return prepared.map(clip => ({
     ...clip,
     async *analysisParts() {
-      for await (const part of clip.analysisParts()) {
-        advance(part.durationSec * PROXY_SHARE);
+      let credited = 0;
+      const credit = (seconds: number) => { if (seconds > credited) { advance(seconds - credited); credited = seconds; } };
+      for await (const part of clip.analysisParts(seconds => credit(seconds * PROXY_SHARE))) {
+        credit(part.durationSec * PROXY_SHARE);
         yield part;
-        advance(part.durationSec * (1 - PROXY_SHARE));
+        advance(part.durationSec - credited);
+        credited = 0;
       }
     },
   }));

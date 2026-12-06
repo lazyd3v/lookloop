@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,8 @@ const APT_LIMITS = [
 export type MediaVM = {
   /** For timing logs: a project's reused sandbox, a single-use sandbox, or a local directory. */
   kind: "warm" | "one-shot" | "local";
-  run: (program: string, args: string[]) => Promise<string>;
+  /** Returns stdout; `onStdout` also receives it as it arrives. */
+  run: (program: string, args: string[], onStdout?: (text: string) => void) => Promise<string>;
   read: (file: string) => Promise<Buffer>;
   write: (file: string, data: Buffer) => Promise<void>;
   /** Creates `file` atomically: it exists only once the whole source is written. */
@@ -56,7 +57,8 @@ type Mode = MediaMode;
 export type MediaProgress = (step: string, percent?: number) => void;
 const noProgress: MediaProgress = () => {};
 export type AnalysisPart = { startSec: number; durationSec: number; video: Buffer };
-export type PreparedClip = ClipMetadata & { analysisParts: () => AsyncIterable<AnalysisPart> };
+/** `onEncoded` receives how many seconds of the window being encoded are done. */
+export type PreparedClip = ClipMetadata & { analysisParts: (onEncoded?: (seconds: number) => void) => AsyncIterable<AnalysisPart> };
 export type { DirectSource } from "./direct-download";
 export type MediaOptions = {
   progress?: MediaProgress;
@@ -161,8 +163,9 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
   return {
     kind: "local",
     ...(allowEgress && { allowEgress }),
-    async run(program, args) {
-      return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+    async run(program, args, onStdout) {
+      if (!onStdout) return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+      return streamLocal(program, args, dir, onStdout);
     },
     read: (file) => readFile(join(dir, file)),
     write: (file, data) => writeFile(join(dir, file), data),
@@ -177,18 +180,44 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
   };
 }
 
+/** Runs a local program and passes its stdout on as it arrives. */
+function streamLocal(program: string, args: string[], cwd: string, onStdout: (text: string) => void): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, { cwd, timeout: 900_000, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; onStdout(text); });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr = (stderr + text).slice(-4000); });
+    child.on("error", reject);
+    child.on("close", code => code === 0 ? resolve(stdout)
+      : reject(new Error(`${program} exited with code ${code}.${stderr && ` ${stderr.trim()}`}`)));
+  });
+}
+
 type SandboxInstance = InstanceType<typeof import("@vercel/sandbox").Sandbox>;
-type RunInSandbox = (program: string, args: string[], sudo?: boolean, timeoutMs?: number) => Promise<string>;
+type RunInSandbox = (program: string, args: string[], sudo?: boolean, timeoutMs?: number, onStdout?: (text: string) => void) => Promise<string>;
 
 function sandboxRunner(sandbox: SandboxInstance): RunInSandbox {
-  return async (program, args, sudo = false, timeoutMs) => {
-    const command = await sandbox.runCommand({
+  return async (program, args, sudo = false, timeoutMs, onStdout) => {
+    const params = {
       cmd: program,
       args,
       sudo,
       ...(timeoutMs && { timeoutMs }),
       ...(sudo && { env: { DEBIAN_FRONTEND: "noninteractive" } }),
-    });
+    };
+    if (onStdout) {
+      // Detached, so output can be read while the command runs.
+      const running = await sandbox.runCommand({ ...params, detached: true });
+      let stdout = "";
+      for await (const line of running.logs()) {
+        if (line.stream === "stdout") { stdout += line.data; onStdout(line.data); }
+      }
+      const finished = await running.wait();
+      if (finished.exitCode !== 0) throw new Error(`Sandbox ${program} exited with code ${finished.exitCode}.`);
+      return stdout;
+    }
+    const command = await sandbox.runCommand(params);
     if (command.exitCode !== 0) {
       if (program === "apt-get") console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
       throw new Error(`Sandbox ${program} exited with code ${command.exitCode}.`);
@@ -221,7 +250,7 @@ export function isRestrictedPolicy(policy: SandboxPolicy | unknown): boolean {
 function sandboxVM(sandbox: SandboxInstance, run: RunInSandbox, release: () => Promise<void>, kind: "warm" | "one-shot"): MediaVM {
   return {
     kind,
-    run,
+    run: (program, args, onStdout) => run(program, args, false, undefined, onStdout),
     async allowEgress(hosts) {
       const allow = [...new Set(hosts)].sort();
       if (!allow.length || !allow.every(host => /^[a-z0-9.-]+$/i.test(host))) throw new Error("Invalid egress host.");
@@ -393,6 +422,25 @@ async function openMediaVM(mode: Mode, workspace?: string): Promise<MediaVM> {
 
 const inputFlags = ["-protocol_whitelist", "file,pipe", "-f", "mov"];
 const ffFlags = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
+
+/**
+ * Runs ffmpeg with machine-readable progress on stdout and reports the share
+ * of `outputSec` written so far (0–1). `args` must not write to stdout.
+ */
+async function ffmpegTracked(vm: MediaVM, args: string[], outputSec: number, onFraction?: (fraction: number) => void) {
+  if (!onFraction || !(outputSec > 0)) return void await vm.run("ffmpeg", args);
+  let pending = "";
+  await vm.run("ffmpeg", ["-progress", "pipe:1", "-nostats", ...args], text => {
+    const lines = (pending + text).split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) {
+      // `out_time_us`, and `out_time_ms` despite its name, are microseconds.
+      const match = /^out_time_(?:us|ms)=(\d+)/.exec(line);
+      if (match) onFraction(Math.min(1, Number(match[1]) / 1e6 / outputSec));
+    }
+  });
+  onFraction(1);
+}
 const parseNumber = (n: unknown) => {
   const number = Number(n);
   return Number.isFinite(number) && number > 0 ? number : undefined;
@@ -487,7 +535,7 @@ function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: stri
   // is lost. Produce proxies on demand to bound memory, not source duration.
   return metadata.map((clip, i) => ({
     ...clip,
-    async *analysisParts() {
+    async *analysisParts(onEncoded?: (seconds: number) => void) {
       const windows = Math.ceil(clip.durationSec / 120);
       const out = `${workDir}/analysis-${i}.mp4`;
       for (let part = 0; part < windows; part++) {
@@ -498,7 +546,7 @@ function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: stri
           : `Making an analysis proxy for clip ${i + 1} of ${metadata.length} (part ${part + 1} of ${windows})`);
         try {
           const proxyStart = performance.now();
-          await vm.run("ffmpeg", [
+          await ffmpegTracked(vm, [
             ...ffFlags, "-ss", startSec.toFixed(6), "-threads", "0", ...inputFlags, "-i", paths.get(clip.id)!,
             "-t", durationSec.toFixed(6), "-map", "0:v:0", "-map", "0:a:0?",
             "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-filter_threads", "1",
@@ -506,7 +554,7 @@ function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: stri
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads", "2",
             "-b:v", "200k", "-maxrate", "200k", "-bufsize", "200k", "-c:a", "aac", "-b:a", "32k",
             "-ac", "1", "-ar", "24000", "-movflags", "+faststart", out,
-          ]);
+          ], durationSec, onEncoded && (fraction => onEncoded(fraction * durationSec)));
           const video = await vm.read(out);
           await vm.run("rm", ["--", out]);
           log("proxy-encoded", performance.now() - proxyStart, { clip: i + 1, part: part + 1, parts: windows, bytes: video.length });
@@ -549,9 +597,13 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
   });
   const total = shots.length;
   let cut = 0;
-  // Cutting spans 5–95% of a render; joining and saving take the rest.
-  const cutPercent = (n: number) => 5 + 90 * n / total;
-  progress(`Cutting ${total} shot${total === 1 ? "" : "s"}`, cutPercent(0));
+  // Cutting spans 5–95% of a render, by frames encoded across the parallel
+  // cuts; joining and saving take the rest.
+  const totalFrames = timelineFrames;
+  const framesDone = new Map<number, number>();
+  let step = `Cutting ${total} shot${total === 1 ? "" : "s"}`;
+  const cutPercent = () => 5 + 90 * [...framesDone.values()].reduce((a, b) => a + b, 0) / totalFrames;
+  progress(step, cutPercent());
   await runLimited(shots, RENDER_CONCURRENCY, async ({ i, segment, frames, file }) => {
     const filter = [
       "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
@@ -567,17 +619,17 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
       filter.push(`drawtext=fontfile=${OVERLAY_FONT}:textfile=${overlayFile}:expansion=none:fontsize=${Math.min(32, Math.floor(625 / Math.max(1, text.length * 0.95)))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=h*0.78`);
     }
     const cutStart = performance.now();
-    await vm.run("ffmpeg", [
+    await ffmpegTracked(vm, [
       ...ffFlags, "-ss", segment.startSec.toFixed(3), "-threads", "0", ...inputFlags, "-i", paths.get(segment.clipId)!,
       "-frames:v", String(frames), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
       "-filter_threads", "1", "-vf", filter.join(","), "-c:v", "libx264", "-threads", "2",
       "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", `${workDir}/${file}`,
-    ]);
+    ], frames / 30, fraction => { framesDone.set(i, fraction * frames); progress(step, cutPercent()); });
     log("shot-cut", performance.now() - cutStart, { shot: i + 1, shots: total, frames });
     cut++;
-    if (cut < total) progress(`Cut ${cut} of ${total} shots`, cutPercent(cut));
+    if (cut < total) progress(step = `Cut ${cut} of ${total} shots`, cutPercent());
   });
-  progress("Joining shots into the final MP4", cutPercent(total));
+  progress("Joining shots into the final MP4", cutPercent());
   // Entries resolve relative to the list file, inside the work directory.
   await vm.write(`${workDir}/concat.txt`, Buffer.from(shots.map(({ file }) => `file '${file}'\n`).join("")));
   return timed(log, "join", async () => {

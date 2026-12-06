@@ -179,3 +179,32 @@ test("a project workspace stages each original once and keeps concurrent operati
     await rm(workspaceDir, { recursive: true, force: true });
   }
 });
+
+test("FFmpeg reports live progress for analysis proxies and shot cuts", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lookloop-progress-"));
+  try {
+    const clip = { id: "a", name: "a.mp4", pathname: join(dir, "a.mp4") };
+    await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x568:rate=30",
+      "-t", "12", "-c:v", "libx264", "-threads", "1", clip.pathname]);
+    const load = async () => createReadStream(clip.pathname);
+
+    const encoded: number[] = [];
+    await analyzeSources([clip], load, async ([prepared]) => {
+      for await (const part of prepared.analysisParts(seconds => encoded.push(seconds))) assert.ok(part.video.length > 0);
+    }, "local");
+    assert.ok(encoded.length >= 2, "reports during the encode, not only at the end");
+    assert.ok(encoded.every((s, i) => s >= (encoded[i - 1] ?? 0)), "never goes backwards");
+    assert.equal(encoded.at(-1), 12);
+
+    const percents: number[] = [];
+    await renderReel([clip], {
+      title: "Progress", summary: "Two shots.", decisions: ["Two halves."], caption: "",
+      segments: [0, 6].map(startSec => ({ clipId: "a", startSec, endSec: startSec + 5, overlay: "", reason: "Test." })),
+    }, load, "local", { progress: (_step, percent) => { if (percent !== undefined) percents.push(percent); } });
+    assert.equal(percents[0], 5);
+    assert.ok(percents.some(p => p > 5 && p < 95), "moves while shots are being cut");
+    assert.ok(Math.abs(percents.at(-1)! - 95) < 1e-9);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
