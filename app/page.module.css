@@ -1,14 +1,77 @@
 /* Password gate */
-.gate { min-height: 100svh; display: grid; place-items: center; padding: 24px; }
-.gateCard { width: min(380px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 28px; box-shadow: 0 20px 40px -30px #0003; }
-.gateCard h1 { font-size: 20px; margin: 22px 0 4px; letter-spacing: -.01em; }
-.gateCard p { color: var(--muted); margin: 0 0 18px; }
-.gateField { margin-bottom: 14px; }
-.gateField [data-slot="field-label"] { display: block; font-weight: 600; font-size: 12px; margin-bottom: 6px; }
-.gateField [data-slot="password-input"] { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 9px; padding: 0 5px 0 0; background: var(--soft); }
-.gateField [data-slot="password-input"]:focus-within { border-color: var(--accent); }
-.gateField [data-slot="password-input-control"] { flex: 1; min-width: 0; border: 0; outline: none; background: none; padding: 9px 11px; }
-.gateCard :global(.button) { width: 100%; padding: 10px; }
-.gateCard .gateError { color: var(--danger); }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; letter-spacing: -.02em; }
-.brandMark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--ink); color: #fff; }
+.gate {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.gateCard {
+  width: min(380px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 20px 40px -30px #0003;
+}
+.gateCard h1 {
+  font-size: 20px;
+  margin: 22px 0 4px;
+  letter-spacing: -0.01em;
+}
+.gateCard p {
+  color: var(--muted);
+  margin: 0 0 18px;
+}
+.gateField {
+  margin-bottom: 14px;
+}
+.gateField [data-slot="field-label"] {
+  display: block;
+  font-weight: 600;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.gateField [data-slot="password-input"] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 5px 0 0;
+  background: var(--soft);
+}
+.gateField [data-slot="password-input"]:focus-within {
+  border-color: var(--accent);
+}
+.gateField [data-slot="password-input-control"] {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  padding: 9px 11px;
+}
+.gateCard :global(.button) {
+  width: 100%;
+  padding: 10px;
+}
+.gateCard .gateError {
+  color: var(--danger);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.brandMark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+}

@@ -59,11 +59,6 @@
       }
     }
   },
-  "css": {
-    "formatter": {
-      "enabled": false
-    }
-  },
   "overrides": [
     {
       "includes": ["tests/**"],

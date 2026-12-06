@@ -1,8 +1,23 @@
-.studioLoading { display: grid; place-items: center; height: 100svh; color: var(--muted); }
+.studioLoading {
+  display: grid;
+  place-items: center;
+  height: 100svh;
+  color: var(--muted);
+}
 
 /* Two-pane studio: preview left, chat right */
-.studio { height: 100svh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); gap: 8px; padding: 8px; }
+.studio {
+  height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
+  gap: 8px;
+  padding: 8px;
+}
 
 @media (max-width: 860px) {
-  .studio { height: auto; min-height: 100svh; grid-template-columns: 1fr; }
+  .studio {
+    height: auto;
+    min-height: 100svh;
+    grid-template-columns: 1fr;
+  }
 }

@@ -1,12 +1,41 @@
-.markdown { overflow-wrap: anywhere; }
-.markdown > :first-child { margin-top: 0; }
-.markdown > :last-child { margin-bottom: 0; }
-.markdown p, .markdown ul, .markdown ol { margin: 0 0 10px; }
-.markdown ul, .markdown ol { padding-left: 20px; }
-.markdown code { background: var(--soft); border-radius: 5px; padding: 1px 4px; font-size: 12.5px; }
-.markdown table { border-collapse: collapse; margin-bottom: 10px; font-size: 13px; }
-.markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.markdown {
+  overflow-wrap: anywhere;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p,
+.markdown ul,
+.markdown ol {
+  margin: 0 0 10px;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 20px;
+}
+.markdown code {
+  background: var(--soft);
+  border-radius: 5px;
+  padding: 1px 4px;
+  font-size: 12.5px;
+}
+.markdown table {
+  border-collapse: collapse;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+}
 
 /* Tighter paragraphs in the chat's reasoning text; the chat panel's reasoning
    class composes this one, so the override stays next to the rules it beats. */
-.inReasoning .markdown p { margin-bottom: 6px; }
+.inReasoning .markdown p {
+  margin-bottom: 6px;
+}
