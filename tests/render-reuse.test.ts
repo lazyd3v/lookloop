@@ -16,7 +16,7 @@ test("render_edit reuses a stored cut when only the music changes, without the s
   // Storage reads its location when first imported.
   Object.assign(process.env, { LOOKLOOP_LOCAL_DATA: data, LOOKLOOP_LOCAL_FFMPEG: "1" });
   delete process.env.BLOB_READ_WRITE_TOKEN;
-  const { renderEdit } = await import("../lib/studio/tools");
+  const { renderEdit } = await import("../lib/studio/render");
   const { emptyProject, loadProject, saveProject } = await import("../lib/studio/project");
   const { cutPath, musicPath, reelPath } = await import("../lib/server/media-paths");
   try {

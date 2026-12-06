@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseProgress } from "../lib/studio/progress-label";
-import { progressLabel, withProgress } from "../lib/studio/tools";
+import { progressLabel, withProgress } from "../lib/studio/progress";
 
 async function collect<T>(iterable: AsyncIterable<T>) {
   const out: T[] = [];

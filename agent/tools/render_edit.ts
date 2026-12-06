@@ -1,5 +1,6 @@
 import { defineTool } from "eve/tools";
-import { progressLabel, renderDescription, renderEdit, renderInput } from "../../lib/studio/tools";
+import { progressLabel } from "../../lib/studio/progress";
+import { renderDescription, renderEdit, renderInput } from "../../lib/studio/render";
 import { projectIdOf } from "../../lib/studio/session";
 
 export default defineTool({

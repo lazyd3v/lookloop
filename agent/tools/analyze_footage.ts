@@ -1,5 +1,6 @@
 import { defineTool } from "eve/tools";
-import { analyzeDescription, analyzeFootage, analyzeInput, progressLabel } from "../../lib/studio/tools";
+import { analyzeDescription, analyzeFootage, analyzeInput } from "../../lib/studio/analyze";
+import { progressLabel } from "../../lib/studio/progress";
 import { projectIdOf } from "../../lib/studio/session";
 
 export default defineTool({
