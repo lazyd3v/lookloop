@@ -26,9 +26,13 @@ export function rejectFile(file: File): string | null {
 
 let directUploads: Promise<boolean> | null = null;
 function usesDirectUpload() {
-  directUploads ??= fetch("/api/uploads", { cache: "no-store" }).then(readJson)
+  directUploads ??= fetch("/api/uploads", { cache: "no-store" })
+    .then(readJson)
     .then(data => z.object({ direct: z.boolean() }).parse(data).direct)
-    .catch(error => { directUploads = null; throw error; });
+    .catch(error => {
+      directUploads = null;
+      throw error;
+    });
   return directUploads;
 }
 
@@ -39,15 +43,24 @@ export async function uploadClip(file: File, onProgress: (percent: number | null
   const contentType = mediaTypes[videoExtension(file.name)!];
   if (await usesDirectUpload()) {
     const blob = await upload(pathname, file, {
-      access: "private", contentType, handleUploadUrl: "/api/uploads", multipart: file.size > 5_000_000, abortSignal: signal,
+      access: "private",
+      contentType,
+      handleUploadUrl: "/api/uploads",
+      multipart: file.size > 5_000_000,
+      abortSignal: signal,
       onUploadProgress: ({ percentage }) => onProgress(percentage),
     });
     if (blob.pathname !== pathname) throw new Error("Unexpected clip location.");
   } else {
     onProgress(null);
-    const body = await readJson(await fetch("/api/uploads?" + new URLSearchParams({ name: file.name, id }), {
-      method: "POST", headers: { "content-type": contentType }, body: file, signal,
-    }));
+    const body = await readJson(
+      await fetch("/api/uploads?" + new URLSearchParams({ name: file.name, id }), {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: file,
+        signal,
+      }),
+    );
     if (body?.pathname !== pathname) throw new Error("Unexpected clip location.");
   }
   onProgress(100);

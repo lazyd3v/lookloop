@@ -6,7 +6,7 @@ import { projectIdOf } from "../../lib/studio/session";
 /** The option id for "no music". Track options use the Epidemic Sound track id. */
 const NO_MUSIC = "none";
 
-const minutes = (sec?: number) => sec ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}` : undefined;
+const minutes = (sec?: number) => (sec ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}` : undefined);
 
 /**
  * Offers three tracks, waits (durably, holding no compute) for the creator to
@@ -28,13 +28,18 @@ export default defineWorkflowTool({
         ...offered.map(track => ({
           id: track.trackId,
           label: `${track.title} — ${track.artist}`,
-          description: [track.why, track.bpm && `${track.bpm} BPM`, minutes(track.lengthSec), track.trending && "trending"].filter(Boolean).join(" · "),
+          description: [track.why, track.bpm && `${track.bpm} BPM`, minutes(track.lengthSec), track.trending && "trending"]
+            .filter(Boolean)
+            .join(" · "),
         })),
         { id: NO_MUSIC, label: "No music", description: "Keep the reel silent." },
       ],
     });
     if (answer.status !== "answered") {
-      return { status: "not answered" as const, note: "The creator didn't pick a track. Don't render with music; carry on with their latest message." };
+      return {
+        status: "not answered" as const,
+        note: "The creator didn't pick a track. Don't render with music; carry on with their latest message.",
+      };
     }
     if (answer.optionId === NO_MUSIC) {
       await saveChoice(projectId, null);

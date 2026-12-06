@@ -19,14 +19,24 @@ export function stageLogger(operation: "analyze" | "render", write: (line: strin
   const id = randomUUID().slice(0, 8);
   const start = performance.now();
   return (stage, tookMs, detail) => {
-    const extra = detail ? Object.entries(detail).map(([key, value]) => ` ${key}=${formatValue(value)}`).join("") : "";
-    write(`LookLoop timing op=${operation}:${id} stage=${stage} took=${seconds(tookMs)}s at=${seconds(performance.now() - start)}s${extra}`);
+    const extra = detail
+      ? Object.entries(detail)
+          .map(([key, value]) => ` ${key}=${formatValue(value)}`)
+          .join("")
+      : "";
+    write(
+      `LookLoop timing op=${operation}:${id} stage=${stage} took=${seconds(tookMs)}s at=${seconds(performance.now() - start)}s${extra}`,
+    );
   };
 }
 
 /** Runs `fn` and logs its duration under `stage`. `detail` may be computed from the result. */
-export async function timed<T>(log: StageLog, stage: string, fn: () => Promise<T>,
-  detail?: StageDetail | ((result: T) => StageDetail)): Promise<T> {
+export async function timed<T>(
+  log: StageLog,
+  stage: string,
+  fn: () => Promise<T>,
+  detail?: StageDetail | ((result: T) => StageDetail),
+): Promise<T> {
   const start = performance.now();
   const result = await fn();
   log(stage, performance.now() - start, typeof detail === "function" ? detail(result) : detail);
@@ -34,4 +44,4 @@ export async function timed<T>(log: StageLog, stage: string, fn: () => Promise<T
 }
 
 /** Megabytes per second, for log details. */
-export const mbPerSecond = (bytes: number, ms: number) => ms > 0 ? bytes / 1e6 / (ms / 1000) : 0;
+export const mbPerSecond = (bytes: number, ms: number) => (ms > 0 ? bytes / 1e6 / (ms / 1000) : 0);

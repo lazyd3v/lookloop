@@ -16,13 +16,23 @@ const exec = promisify(execFile);
 const SECRET = "sig-6f1d0c";
 
 test("plans inclusive ranges that cover every byte exactly once", () => {
-  assert.deepEqual(planRanges(10, 4), [[0, 3], [4, 7], [8, 9]]);
-  assert.deepEqual(planRanges(8, 4), [[0, 3], [4, 7]]);
+  assert.deepEqual(planRanges(10, 4), [
+    [0, 3],
+    [4, 7],
+    [8, 9],
+  ]);
+  assert.deepEqual(planRanges(8, 4), [
+    [0, 3],
+    [4, 7],
+  ]);
   assert.deepEqual(planRanges(3, 4), [[0, 2]]);
   const size = 906_028_093;
   const ranges = planRanges(size, 32 * 1024 ** 2);
   assert.equal(ranges.length, 28);
-  assert.equal(ranges.reduce((sum, [first, last]) => sum + last - first + 1, 0), size);
+  assert.equal(
+    ranges.reduce((sum, [first, last]) => sum + last - first + 1, 0),
+    size,
+  );
   assert.throws(() => planRanges(0, 4));
 });
 
@@ -53,9 +63,15 @@ async function rangeServer(files: Map<string, string>, behavior: Map<string, Beh
     const name = url.pathname.slice(1);
     const file = files.get(name);
     requests.push({ name, range: req.headers.range });
-    if (!file || url.searchParams.get("sig") !== SECRET) { res.writeHead(403).end(); return; }
+    if (!file || url.searchParams.get("sig") !== SECRET) {
+      res.writeHead(403).end();
+      return;
+    }
     const mode = behavior.get(name) ?? "ok";
-    if (mode === "fail") { res.writeHead(500).end(); return; }
+    if (mode === "fail") {
+      res.writeHead(500).end();
+      return;
+    }
     const size = (await stat(file)).size;
     const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
     const first = match ? Number(match[1]) : 0;
@@ -72,7 +88,10 @@ async function rangeServer(files: Map<string, string>, behavior: Map<string, Beh
   return { server, port: (server.address() as AddressInfo).port, requests };
 }
 
-const sha = async (path: string) => createHash("sha256").update(await readFile(path)).digest("hex");
+const sha = async (path: string) =>
+  createHash("sha256")
+    .update(await readFile(path))
+    .digest("hex");
 
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), "lookloop-direct-"));
@@ -82,8 +101,21 @@ async function fixture() {
   const files = new Map<string, string>();
   for (const [i, seconds] of [3, 2].entries()) {
     const path = join(dir, `clip-${i}.mp4`);
-    await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x284:rate=30", "-t", String(seconds),
-      "-c:v", "libx264", "-threads", "1", path]);
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=160x284:rate=30",
+      "-t",
+      String(seconds),
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      path,
+    ]);
     files.set(`clip-${i}`, path);
     clips.push({ id: `c${i}`, name: `secret-name-${i}.mp4`, pathname: path, size: (await stat(path)).size });
   }
@@ -98,9 +130,15 @@ async function stagedFiles(vmDir: string) {
 async function capture<T>(fn: () => Promise<T>) {
   const lines: string[] = [];
   const originals = { log: console.log, warn: console.warn, error: console.error };
-  for (const key of ["log", "warn", "error"] as const) console[key] = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
-  try { return { result: await fn(), lines }; }
-  finally { Object.assign(console, originals); }
+  for (const key of ["log", "warn", "error"] as const)
+    console[key] = (...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    };
+  try {
+    return { result: await fn(), lines };
+  } finally {
+    Object.assign(console, originals);
+  }
 }
 
 test("stages originals by direct download, verifies them, and falls back per clip", async () => {
@@ -109,17 +147,28 @@ test("stages originals by direct download, verifies them, and falls back per cli
   const { server, port, requests } = await rangeServer(files, behavior);
   try {
     const hosts: string[][] = [];
-    const vm = localVM(vmDir, true, async allow => { hosts.push(allow); });
+    const vm = localVM(vmDir, true, async allow => {
+      hosts.push(allow);
+    });
     const relayed: string[] = [];
-    const load = async (clip: { id: string; pathname: string }) => { relayed.push(clip.id); return createReadStream(clip.pathname); };
-    const urlFor = (clip: MediaSource) => `http://127.0.0.1:${port}/${[...files].find(([, path]) => path === clip.pathname)![0]}?sig=${SECRET}`;
+    const load = async (clip: { id: string; pathname: string }) => {
+      relayed.push(clip.id);
+      return createReadStream(clip.pathname);
+    };
+    const urlFor = (clip: MediaSource) =>
+      `http://127.0.0.1:${port}/${[...files].find(([, path]) => path === clip.pathname)![0]}?sig=${SECRET}`;
     const direct = { presign: async (clip: MediaSource) => urlFor(clip), rangeBytes: 16 * 1024, connections: 4 };
     const logLines: string[] = [];
-    const log = (stage: string, _ms: number, detail?: object) => { logLines.push(`${stage} ${JSON.stringify(detail ?? {})}`); };
+    const log = (stage: string, _ms: number, detail?: object) => {
+      logLines.push(`${stage} ${JSON.stringify(detail ?? {})}`);
+    };
 
     // 1. Both clips download directly in several ranges, byte for byte.
     const { result: first, lines } = await capture(() => stageClips(vm, clips, load, { direct, log }));
-    assert.deepEqual(first.metadata.map(clip => clip.durationSec), [3, 2]);
+    assert.deepEqual(
+      first.metadata.map(clip => clip.durationSec),
+      [3, 2],
+    );
     assert.deepEqual(relayed, [], "nothing went through the relay");
     assert.deepEqual(hosts, [["127.0.0.1"]], "egress is narrowed to the URL host");
     assert.ok(requests.filter(r => r.range).length > clips.length, "large clips use several range requests");
@@ -158,7 +207,15 @@ test("stages originals by direct download, verifies them, and falls back per cli
     await rm(join(vmDir, "sources"), { recursive: true });
     await mkdir(join(vmDir, "sources"));
     relayed.length = 0;
-    await stageClips(vm, clips, load, { direct: { ...direct, presign: async () => { throw new Error(`denied ${SECRET}`); } }, log });
+    await stageClips(vm, clips, load, {
+      direct: {
+        ...direct,
+        presign: async () => {
+          throw new Error(`denied ${SECRET}`);
+        },
+      },
+      log,
+    });
     assert.deepEqual(relayed, ["c0", "c1"]);
   } finally {
     server.close();
@@ -174,7 +231,9 @@ test("evicts least recently used originals before downloading", async () => {
     await writeFile(stale, "an original from an earlier edit");
     const calls: string[] = [];
     let lowDisk = true;
-    const inner = localVM(vmDir, true, async () => { calls.push("allow-egress"); });
+    const inner = localVM(vmDir, true, async () => {
+      calls.push("allow-egress");
+    });
     const vm: MediaVM = {
       ...inner,
       async run(program, args) {
@@ -183,12 +242,24 @@ test("evicts least recently used originals before downloading", async () => {
           // Report almost no free space until the stale original is gone.
           if (lowDisk) return "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 100 99 1 99% /\n";
         }
-        if (program === "rm" && args.includes(stale.slice(vmDir.length + 1))) { calls.push("evict"); lowDisk = false; }
+        if (program === "rm" && args.includes(stale.slice(vmDir.length + 1))) {
+          calls.push("evict");
+          lowDisk = false;
+        }
         return inner.run(program, args);
       },
     };
-    const direct = { presign: async (clip: MediaSource) => `http://127.0.0.1:${port}/${[...files].find(([, p]) => p === clip.pathname)![0]}?sig=${SECRET}` };
-    await stageClips(vm, clips, async () => { throw new Error("relay not expected"); }, { direct });
+    const direct = {
+      presign: async (clip: MediaSource) => `http://127.0.0.1:${port}/${[...files].find(([, p]) => p === clip.pathname)![0]}?sig=${SECRET}`,
+    };
+    await stageClips(
+      vm,
+      clips,
+      async () => {
+        throw new Error("relay not expected");
+      },
+      { direct },
+    );
     assert.ok(calls.indexOf("evict") >= 0 && calls.indexOf("evict") < calls.indexOf("allow-egress"), calls.join(","));
     await assert.rejects(stat(stale));
   } finally {

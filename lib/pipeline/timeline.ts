@@ -11,10 +11,12 @@ export function normalizeWindow(window: TimeWindow, duration: number): TimeWindo
 }
 
 export function unionWindows(windows: TimeWindow[], duration: number): TimeWindow[] {
-  const normalized = windows.flatMap(window => {
-    const range = normalizeWindow(window, duration);
-    return range ? [range] : [];
-  }).sort((a, b) => a.startSec - b.startSec);
+  const normalized = windows
+    .flatMap(window => {
+      const range = normalizeWindow(window, duration);
+      return range ? [range] : [];
+    })
+    .sort((a, b) => a.startSec - b.startSec);
   const merged: TimeWindow[] = [];
   for (const window of normalized) {
     const previous = merged.at(-1);
@@ -31,14 +33,20 @@ export function overlaps(a: TimeWindow, b: TimeWindow) {
 export function cleanWindows(usable: TimeWindow[], avoid: TimeWindow[], duration: number): TimeWindow[] {
   let windows = unionWindows(usable, duration);
   for (const bad of unionWindows(avoid, duration)) {
-    windows = windows.flatMap(window => !overlaps(window, bad) ? [window] : [
-      { startSec: window.startSec, endSec: bad.startSec },
-      { startSec: bad.endSec, endSec: window.endSec },
-    ].filter(candidate => candidate.endSec > candidate.startSec));
+    windows = windows.flatMap(window =>
+      !overlaps(window, bad)
+        ? [window]
+        : [
+            { startSec: window.startSec, endSec: bad.startSec },
+            { startSec: bad.endSec, endSec: window.endSec },
+          ].filter(candidate => candidate.endSec > candidate.startSec),
+    );
   }
   // Round inward: do not let cut time quantization reintroduce a bad frame.
-  return windows.map(({ startSec, endSec }) => ({
-    startSec: Math.ceil(startSec * 1000) / 1000,
-    endSec: Math.floor(endSec * 1000) / 1000,
-  })).filter(w => w.endSec > w.startSec);
+  return windows
+    .map(({ startSec, endSec }) => ({
+      startSec: Math.ceil(startSec * 1000) / 1000,
+      endSec: Math.floor(endSec * 1000) / 1000,
+    }))
+    .filter(w => w.endSec > w.startSec);
 }

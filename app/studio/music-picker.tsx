@@ -38,9 +38,9 @@ function usePreview(projectId: string) {
     setLoading(trackId);
     try {
       const response = await fetch(`/api/projects/${projectId}/music/${trackId}/preview`, { cache: "no-store" });
-      const body = await response.json().catch(() => ({})) as { url?: string; error?: string };
+      const body = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
       if (!response.ok || !body.url) throw new Error(body.error ?? "The preview is unavailable.");
-      const element = audio.current ??= new Audio();
+      const element = (audio.current ??= new Audio());
       element.onended = () => setPlaying(null);
       if (element.canPlayType("application/vnd.apple.mpegurl")) {
         element.src = body.url;
@@ -65,7 +65,13 @@ function usePreview(projectId: string) {
 }
 
 /** The soundtrack question from `offer_music`: three tracks with previews, or no music. */
-export function MusicPicker({ interaction, candidates, projectId, disabled, onAnswer }: {
+export function MusicPicker({
+  interaction,
+  candidates,
+  projectId,
+  disabled,
+  onAnswer,
+}: {
   interaction: Interaction;
   candidates: Record<string, MusicCandidate>;
   projectId: string;
@@ -83,67 +89,124 @@ export function MusicPicker({ interaction, candidates, projectId, disabled, onAn
   async function choose(optionId: string) {
     preview.stop();
     setSubmitting(optionId);
-    try { await onAnswer(optionId); } finally { setSubmitting(null); }
+    try {
+      await onAnswer(optionId);
+    } finally {
+      setSubmitting(null);
+    }
   }
 
   if (!open) {
     const track = picked ? candidates[picked] : undefined;
-    const text = interaction.outcome === "accepted"
-      ? picked === "none" ? "No music" : track ? `${track.title} — ${track.artist}` : picked ? options.find(o => o.id === picked)?.label ?? "Soundtrack chosen" : "Answered in chat"
-      : "No soundtrack picked";
-    return <div className="music-summary">
-      <Icon name="music" size={15} />
-      <span>Soundtrack: <strong>{text}</strong></span>
-    </div>;
+    const text =
+      interaction.outcome === "accepted"
+        ? picked === "none"
+          ? "No music"
+          : track
+            ? `${track.title} — ${track.artist}`
+            : picked
+              ? (options.find(o => o.id === picked)?.label ?? "Soundtrack chosen")
+              : "Answered in chat"
+        : "No soundtrack picked";
+    return (
+      <div className="music-summary">
+        <Icon name="music" size={15} />
+        <span>
+          Soundtrack: <strong>{text}</strong>
+        </span>
+      </div>
+    );
   }
 
-  return <section className="music-picker" aria-label="Pick a soundtrack">
-    <header>
-      <strong>{interaction.request.title ?? "Pick a soundtrack"}</strong>
-      <p>{interaction.request.prompt}</p>
-    </header>
-    <ul>{tracks.map(option => {
-      const track = candidates[option.id];
-      const isPlaying = preview.playing === option.id;
-      const isLoading = preview.loading === option.id;
-      return <li key={option.id} className={"music-option" + (picked === option.id ? " picked" : "")}>
-        <Toggle className="music-play" pressed={isPlaying} onPressedChange={() => void preview.toggle(option.id)}
-          aria-label={`Preview ${option.label}`} disabled={!track}>
-          {track?.coverUrl && <img src={track.coverUrl} alt="" width={52} height={52} />}
-          <span className="music-play-icon">{isLoading ? <span className="spinner" /> : <Icon name={isPlaying ? "stop" : "play"} size={16} />}</span>
-        </Toggle>
-        <div className="music-meta">
-          <strong title={option.label}>{track ? track.title : option.label}</strong>
-          {track && <small>{track.artist}</small>}
-          {option.description && <p>{option.description}</p>}
-        </div>
-        <Button className="button" disabled={disabled || waiting || submitting !== null}
-          onClick={() => choose(option.id)} pendingAnnouncement="Picking the track">{submitting === option.id || picked === option.id ? "Picked" : "Use"}</Button>
-      </li>;
-    })}</ul>
-    <footer>
-      <Button className="link-button" disabled={disabled || waiting || submitting !== null} onClick={() => choose("none")}>No music</Button>
-      <small>{preview.error || (waiting ? "Getting the track…" : "Or type what you’d like instead.")}</small>
-    </footer>
-  </section>;
+  return (
+    <section className="music-picker" aria-label="Pick a soundtrack">
+      <header>
+        <strong>{interaction.request.title ?? "Pick a soundtrack"}</strong>
+        <p>{interaction.request.prompt}</p>
+      </header>
+      <ul>
+        {tracks.map(option => {
+          const track = candidates[option.id];
+          const isPlaying = preview.playing === option.id;
+          const isLoading = preview.loading === option.id;
+          return (
+            <li key={option.id} className={"music-option" + (picked === option.id ? " picked" : "")}>
+              <Toggle
+                className="music-play"
+                pressed={isPlaying}
+                onPressedChange={() => void preview.toggle(option.id)}
+                aria-label={`Preview ${option.label}`}
+                disabled={!track}
+              >
+                {track?.coverUrl && <img src={track.coverUrl} alt="" width={52} height={52} />}
+                <span className="music-play-icon">
+                  {isLoading ? <span className="spinner" /> : <Icon name={isPlaying ? "stop" : "play"} size={16} />}
+                </span>
+              </Toggle>
+              <div className="music-meta">
+                <strong title={option.label}>{track ? track.title : option.label}</strong>
+                {track && <small>{track.artist}</small>}
+                {option.description && <p>{option.description}</p>}
+              </div>
+              <Button
+                className="button"
+                disabled={disabled || waiting || submitting !== null}
+                onClick={() => choose(option.id)}
+                pendingAnnouncement="Picking the track"
+              >
+                {submitting === option.id || picked === option.id ? "Picked" : "Use"}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      <footer>
+        <Button className="link-button" disabled={disabled || waiting || submitting !== null} onClick={() => choose("none")}>
+          No music
+        </Button>
+        <small>{preview.error || (waiting ? "Getting the track…" : "Or type what you’d like instead.")}</small>
+      </footer>
+    </section>
+  );
 }
 
 /** Any other question or approval the agent asks: its prompt and option buttons. */
-export function QuestionCard({ interaction, disabled, onAnswer }: {
+export function QuestionCard({
+  interaction,
+  disabled,
+  onAnswer,
+}: {
   interaction: Interaction;
   disabled: boolean;
   onAnswer: (optionId: string) => Promise<void>;
 }) {
   if (interaction.status !== "open") return null;
   const answered = interaction.answer !== undefined;
-  return <section className="music-picker" aria-label="Question from the editor">
-    <header>
-      {interaction.request.title && <strong>{interaction.request.title}</strong>}
-      <p>{interaction.request.prompt}</p>
-    </header>
-    {interaction.request.options?.length ? <div className="question-options">{interaction.request.options.map(option =>
-      <Button key={option.id} className="button" disabled={disabled || answered} title={option.description}
-        onClick={() => onAnswer(option.id)}>{option.label}</Button>)}
-    </div> : <footer><small>Reply in the chat below.</small></footer>}
-  </section>;
+  return (
+    <section className="music-picker" aria-label="Question from the editor">
+      <header>
+        {interaction.request.title && <strong>{interaction.request.title}</strong>}
+        <p>{interaction.request.prompt}</p>
+      </header>
+      {interaction.request.options?.length ? (
+        <div className="question-options">
+          {interaction.request.options.map(option => (
+            <Button
+              key={option.id}
+              className="button"
+              disabled={disabled || answered}
+              title={option.description}
+              onClick={() => onAnswer(option.id)}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <footer>
+          <small>Reply in the chat below.</small>
+        </footer>
+      )}
+    </section>
+  );
 }

@@ -8,7 +8,7 @@ import { fetchAudio, requestDownloadLink, type MusicTrack } from "./epidemic";
  * a track already in storage is never downloaded again.
  */
 export async function hasStoredTrack(trackId: string): Promise<boolean> {
-  return (await storedObjectSize(musicPath(trackId)) ?? 0) > 0;
+  return ((await storedObjectSize(musicPath(trackId))) ?? 0) > 0;
 }
 
 /** The paid step: a download link for a track not stored yet. */

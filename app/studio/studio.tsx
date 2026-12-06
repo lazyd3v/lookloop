@@ -13,7 +13,9 @@ function initialProjectId() {
   try {
     const saved = localStorage.getItem(projectKey);
     if (saved && validJobId(saved)) return saved;
-  } catch { /* Storage blocked: the project lasts for this page only. */ }
+  } catch {
+    /* Storage blocked: the project lasts for this page only. */
+  }
   return crypto.randomUUID();
 }
 
@@ -24,16 +26,22 @@ export function Studio() {
   const [freshRenderId, setFreshRenderId] = useState<string | null>(null);
   const known = useRef<{ renders: Set<string>; loaded: boolean }>({ renders: new Set(), loaded: false });
 
-  useEffect(() => { setProjectId(initialProjectId()); }, []);
+  useEffect(() => {
+    setProjectId(initialProjectId());
+  }, []);
   useEffect(() => {
     if (!projectId) return;
-    try { localStorage.setItem(projectKey, projectId); } catch { /* ignore */ }
+    try {
+      localStorage.setItem(projectKey, projectId);
+    } catch {
+      /* ignore */
+    }
   }, [projectId]);
 
   const refresh = useCallback(async () => {
     if (!projectId) return;
     try {
-      const next = await readJson(await fetch(`/api/projects/${projectId}`, { cache: "no-store" })) as PublicProject;
+      const next = (await readJson(await fetch(`/api/projects/${projectId}`, { cache: "no-store" }))) as PublicProject;
       if (next.id !== projectId) return;
       setProject(next);
       const newest = next.renders.at(-1);
@@ -51,7 +59,9 @@ export function Studio() {
         if (newest) return { kind: "render", id: newest.id };
         return next.clips[0] ? { kind: "clip", id: next.clips[0].id } : null;
       });
-    } catch { /* Keep the current preview; the next activity refreshes it. */ }
+    } catch {
+      /* Keep the current preview; the next activity refreshes it. */
+    }
   }, [projectId]);
 
   useEffect(() => {
@@ -66,12 +76,24 @@ export function Studio() {
     setProjectId(crypto.randomUUID());
   }
 
-  if (!projectId) return <div className="studio-loading" role="status">Opening the studio…</div>;
+  if (!projectId)
+    return (
+      <div className="studio-loading" role="status">
+        Opening the studio…
+      </div>
+    );
 
-  return <div className="studio">
-    <PreviewPanel project={project} selection={selection} onSelect={setSelection} freshRenderId={freshRenderId} />
-    <ChatPanel key={projectId} projectId={projectId} title={project?.renders.at(-1)?.title}
-      musicCandidates={project?.musicCandidates ?? {}}
-      onActivity={() => void refresh()} onNewProject={newProject} />
-  </div>;
+  return (
+    <div className="studio">
+      <PreviewPanel project={project} selection={selection} onSelect={setSelection} freshRenderId={freshRenderId} />
+      <ChatPanel
+        key={projectId}
+        projectId={projectId}
+        title={project?.renders.at(-1)?.title}
+        musicCandidates={project?.musicCandidates ?? {}}
+        onActivity={() => void refresh()}
+        onNewProject={newProject}
+      />
+    </div>
+  );
 }

@@ -11,12 +11,19 @@ import { readObject, storedObjectSize, writeObject } from "../server/storage";
  */
 const uuid = z.string().refine(validJobId);
 
-export const attachedClipSchema = z.object({
-  id: uuid,
-  name: z.string().trim().min(1).max(150).refine(name => !!videoExtension(name)),
-  size: z.number().int().positive(),
-  pathname: z.string().max(150).refine(validClipPath),
-}).strict();
+export const attachedClipSchema = z
+  .object({
+    id: uuid,
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(150)
+      .refine(name => !!videoExtension(name)),
+    size: z.number().int().positive(),
+    pathname: z.string().max(150).refine(validClipPath),
+  })
+  .strict();
 export type AttachedClip = z.infer<typeof attachedClipSchema>;
 
 const segmentSchema = z.object({
@@ -67,7 +74,10 @@ const projectSchema = z.object({
   updatedAt: z.number(),
   clips: z.array(attachedClipSchema.extend({ addedAt: z.number() })),
   // Written only by the analysis tool from validated model output.
-  analysis: z.record(z.string(), z.custom<ClipAnalysis & { name: string; model: string }>(value => typeof value === "object" && value !== null)),
+  analysis: z.record(
+    z.string(),
+    z.custom<ClipAnalysis & { name: string; model: string }>(value => typeof value === "object" && value !== null),
+  ),
   renders: z.array(renderSchema).max(100),
   // Every track offered so far, keyed by track id, so old pickers in the chat still show their tracks.
   musicCandidates: z.record(z.string(), candidateSchema).default({}),
@@ -128,7 +138,9 @@ export function publicProject(project: Project) {
     clips: project.clips.map(({ id, name, size, pathname }) => {
       const analysis = project.analysis[id];
       return {
-        id, name, size,
+        id,
+        name,
+        size,
         url: `/api/clips/video?pathname=${encodeURIComponent(pathname)}`,
         durationSec: analysis?.durationSec,
         analyzed: Boolean(analysis),

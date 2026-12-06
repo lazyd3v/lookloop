@@ -2,7 +2,16 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { z } from "zod";
-import { analyzeSources, cutKey, mixReel, renderReel, type DirectSource, type MediaMode, type PreparedClip, type Soundtrack } from "../pipeline/media";
+import {
+  analyzeSources,
+  cutKey,
+  mixReel,
+  renderReel,
+  type DirectSource,
+  type MediaMode,
+  type PreparedClip,
+  type Soundtrack,
+} from "../pipeline/media";
 import { ensureStoredTrack, readStoredTrack } from "../music/soundtrack";
 import { validatePlan, type ClipMetadata, type SourceClip } from "../pipeline/plan";
 import { analyzeVisuals, resolveAnalysisModel, type ClipAnalysis } from "../pipeline/vision";
@@ -59,13 +68,17 @@ export async function* withProgress<T>(work: (report: ProgressReport) => Promise
     queue.push({ status: "running", step, ...(percent !== undefined && { percent }) });
     wake?.();
   };
-  const outcome = work(report)
-    .finally(() => { settled = true; wake?.(); });
+  const outcome = work(report).finally(() => {
+    settled = true;
+    wake?.();
+  });
   outcome.catch(() => {}); // Rethrown below; avoid an unhandled rejection while yielding.
   for (;;) {
     while (queue.length) yield queue.shift()!;
     if (settled) break;
-    await new Promise<void>(resolve => { wake = resolve; });
+    await new Promise<void>(resolve => {
+      wake = resolve;
+    });
     wake = undefined;
   }
   return await outcome;
@@ -83,13 +96,21 @@ const PROXY_SHARE = 0.3;
 function trackAnalysis(prepared: PreparedClip[], report: ProgressReport): PreparedClip[] {
   const total = prepared.reduce((sum, clip) => sum + clip.durationSec, 0) || 1;
   let done = 0;
-  const advance = (seconds: number) => { done += seconds; report(undefined, 100 * done / total); };
+  const advance = (seconds: number) => {
+    done += seconds;
+    report(undefined, (100 * done) / total);
+  };
   report(undefined, 0);
   return prepared.map(clip => ({
     ...clip,
     async *analysisParts() {
       let credited = 0;
-      const credit = (seconds: number) => { if (seconds > credited) { advance(seconds - credited); credited = seconds; } };
+      const credit = (seconds: number) => {
+        if (seconds > credited) {
+          advance(seconds - credited);
+          credited = seconds;
+        }
+      };
       for await (const part of clip.analysisParts(seconds => credit(seconds * PROXY_SHARE))) {
         credit(part.durationSec * PROXY_SHARE);
         yield part;
@@ -108,10 +129,15 @@ async function requireProject(projectId: string): Promise<Project> {
 
 function syntheticAnalysis(clip: ClipMetadata): ClipAnalysis {
   return {
-    clipId: clip.id, durationSec: clip.durationSec, width: clip.width, height: clip.height,
+    clipId: clip.id,
+    durationSec: clip.durationSec,
+    width: clip.width,
+    height: clip.height,
     description: "Synthetic local test footage (no AI analysis ran).",
-    shotType: "other", moments: [],
-    usableWindows: [{ startSec: 0, endSec: clip.durationSec }], avoidWindows: [],
+    shotType: "other",
+    moments: [],
+    usableWindows: [{ startSec: 0, endSec: clip.durationSec }],
+    avoidWindows: [],
     audio: { kind: "uncertain", summary: "" },
   };
 }
@@ -143,12 +169,20 @@ export const renderInput = z.object({
   title: z.string().min(1).max(64).describe("Short title for this cut."),
   summary: z.string().min(1).max(320).describe("One or two sentences on what the edit does."),
   segments: z.array(segmentInput).min(1).max(30).optional().describe("Shots in playback order. Required unless fromRenderId is given."),
-  fromRenderId: z.string().optional().describe(
-    "Reuse the exact cut of an earlier render (a renderId from the project state) and change only the music. Give this instead of segments; it takes seconds."),
+  fromRenderId: z
+    .string()
+    .optional()
+    .describe(
+      "Reuse the exact cut of an earlier render (a renderId from the project state) and change only the music. Give this instead of segments; it takes seconds.",
+    ),
   caption: z.string().max(250).optional().describe("Optional social caption."),
   decisions: z.array(z.string().min(1).max(180)).max(5).optional().describe("Optional key editing decisions."),
   music: z.boolean().optional().describe("Mix the project's chosen soundtrack under the cut. Default true when one is chosen."),
-  musicStartSec: z.number().min(0).optional().describe("Where in the soundtrack the reel starts, in track seconds, e.g. to skip a slow intro. Default 0."),
+  musicStartSec: z
+    .number()
+    .min(0)
+    .optional()
+    .describe("Where in the soundtrack the reel starts, in track seconds, e.g. to skip a slow intro. Default 0."),
 });
 
 export const analyzeInput = z.object({
@@ -163,8 +197,7 @@ export const analyzeDescription =
 
 export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }: z.infer<typeof analyzeInput>, abortSignal?: AbortSignal) {
   const project = await requireProject(projectId);
-  const wanted = project.clips.filter(clip =>
-    (clipIds ? clipIds.includes(clip.id) : true) && (reanalyze || !project.analysis[clip.id]));
+  const wanted = project.clips.filter(clip => (clipIds ? clipIds.includes(clip.id) : true) && (reanalyze || !project.analysis[clip.id]));
   const unknown = (clipIds ?? []).filter(id => !project.clips.some(clip => clip.id === id));
   if (unknown.length) throw new Error(`Unknown clipIds: ${unknown.join(", ")}. Use the ids from the project state.`);
   if (wanted.length) {
@@ -173,11 +206,17 @@ export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }:
     const log = stageLogger("analyze");
     const started = performance.now();
     const analyses = yield* withProgress(async report => {
-      return analyzeSources(wanted, loadSource, async prepared => {
-        if (synthetic) return prepared.map(syntheticAnalysis);
-        report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
-        return analyzeVisuals(trackAnalysis(prepared, report), abortSignal, log);
-      }, mode, { progress: report, workspace: projectId, direct, log });
+      return analyzeSources(
+        wanted,
+        loadSource,
+        async prepared => {
+          if (synthetic) return prepared.map(syntheticAnalysis);
+          report(`Watching ${prepared.length === 1 ? "the clip" : `${prepared.length} clips`} with ${model.replace(/^google\//, "")}`);
+          return analyzeVisuals(trackAnalysis(prepared, report), abortSignal, log);
+        },
+        mode,
+        { progress: report, workspace: projectId, direct, log },
+      );
     });
     await timed(log, "save", async () => {
       const fresh = await requireProject(projectId);
@@ -193,8 +232,7 @@ export async function* analyzeFootage(projectId: string, { clipIds, reanalyze }:
   yield {
     status: "done" as const,
     analyzedNow: wanted.map(clip => clip.id),
-    clips: project.clips.filter(clip => project.analysis[clip.id])
-      .map(clip => describeForModel(clip, project.analysis[clip.id])),
+    clips: project.clips.filter(clip => project.analysis[clip.id]).map(clip => describeForModel(clip, project.analysis[clip.id])),
     notAnalyzed: project.clips.filter(clip => !project.analysis[clip.id]).map(clip => clip.id),
   };
 }
@@ -225,7 +263,15 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   const metadata: ClipMetadata[] = [];
   for (const clip of project.clips) {
     const analysis = project.analysis[clip.id];
-    if (analysis) metadata.push({ id: clip.id, name: clip.name, pathname: clip.pathname, durationSec: analysis.durationSec, width: analysis.width, height: analysis.height });
+    if (analysis)
+      metadata.push({
+        id: clip.id,
+        name: clip.name,
+        pathname: clip.pathname,
+        durationSec: analysis.durationSec,
+        width: analysis.width,
+        height: analysis.height,
+      });
   }
   const base = input.fromRenderId ? project.renders.find(render => render.id === input.fromRenderId) : undefined;
   if (input.fromRenderId && !base) throw new Error("Unknown fromRenderId. Use a renderId from the project state.");
@@ -235,13 +281,21 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   const missing = segments.filter(s => !project.analysis[s.clipId]).map(s => s.clipId);
   if (missing.length) throw new Error(`Analyze these clips with analyze_footage first: ${[...new Set(missing)].join(", ")}.`);
   // A reused cut passed these checks when it was made; a later re-analysis must not reject it.
-  const constraints = base ? undefined
+  const constraints = base
+    ? undefined
     : Object.values(project.analysis).map(a => ({ clipId: a.clipId, usableWindows: a.usableWindows, avoidWindows: a.avoidWindows }));
   // Renders carry no on-video text.
-  const plan = validatePlan({
-    title: input.title, summary: input.summary, segments: segments.map(segment => ({ ...segment, overlay: "" })),
-    caption: input.caption ?? base?.caption ?? "", decisions: input.decisions ?? base?.decisions ?? [],
-  }, metadata, constraints);
+  const plan = validatePlan(
+    {
+      title: input.title,
+      summary: input.summary,
+      segments: segments.map(segment => ({ ...segment, overlay: "" })),
+      caption: input.caption ?? base?.caption ?? "",
+      decisions: input.decisions ?? base?.decisions ?? [],
+    },
+    metadata,
+    constraints,
+  );
   // Project clips carry their upload size, which lets the warm VM verify its staged copies.
   const used = project.clips.filter(clip => plan.segments.some(s => s.clipId === clip.id));
   const { mode, direct } = mediaMode();
@@ -249,8 +303,9 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   const started = performance.now();
   const renderId = randomUUID();
   const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
-  const chosen = input.music === false ? null : project.soundtrack ?? null;
-  if (input.music === true && !chosen) throw new Error("No soundtrack is chosen yet. Use find_music and offer_music first, or render without music.");
+  const chosen = input.music === false ? null : (project.soundtrack ?? null);
+  if (input.music === true && !chosen)
+    throw new Error("No soundtrack is chosen yet. Use find_music and offer_music first, or render without music.");
   const musicStartSec = chosen ? Math.max(0, input.musicStartSec ?? 0) : 0;
   if (chosen?.lengthSec && musicStartSec > chosen.lengthSec - 3) {
     throw new Error(`musicStartSec must be below ${Math.max(0, chosen.lengthSec - 3)} s; the track is ${chosen.lengthSec} s long.`);
@@ -272,7 +327,14 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
       soundtrack = { data, extension: "mp3", startSec: musicStartSec };
     }
     // The same shots rendered before need no footage and no cutting: only the music changes.
-    const stored = key ? await timed(log, "cut-lookup", () => storedCut(project, key), cut => ({ found: Boolean(cut) })) : null;
+    const stored = key
+      ? await timed(
+          log,
+          "cut-lookup",
+          () => storedCut(project, key),
+          cut => ({ found: Boolean(cut) }),
+        )
+      : null;
     reusedCut = Boolean(stored);
     let bytes: Buffer;
     let newCut: Buffer | undefined;
@@ -285,23 +347,37 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
       newCut = rendered.cut;
     }
     report("Saving the render", 98);
-    await timed(log, "save", () => Promise.all([
-      writeObject(reelPath(renderId), bytes, "video/mp4"),
-      // Only a convenience for later renders: never fail this one over it.
-      key && newCut ? writeObject(cutPath(key), newCut, "video/mp4", true).catch(() => undefined) : undefined,
-    ]), { bytes: bytes.length });
+    await timed(
+      log,
+      "save",
+      () =>
+        Promise.all([
+          writeObject(reelPath(renderId), bytes, "video/mp4"),
+          // Only a convenience for later renders: never fail this one over it.
+          key && newCut ? writeObject(cutPath(key), newCut, "video/mp4", true).catch(() => undefined) : undefined,
+        ]),
+      { bytes: bytes.length },
+    );
   });
   log("done", performance.now() - started, { shots: plan.segments.length, clips: used.length, reusedCut });
   const fresh = await requireProject(projectId);
   fresh.renders.push({
-    id: renderId, title: plan.title, summary: plan.summary, caption: plan.caption,
-    decisions: plan.decisions, segments: plan.segments, durationSec, createdAt: Date.now(),
+    id: renderId,
+    title: plan.title,
+    summary: plan.summary,
+    caption: plan.caption,
+    decisions: plan.decisions,
+    segments: plan.segments,
+    durationSec,
+    createdAt: Date.now(),
     ...(chosen && { music: { trackId: chosen.trackId, title: chosen.title, artist: chosen.artist, startSec: musicStartSec } }),
   });
   await saveProject(fresh);
   yield {
     status: "done" as const,
-    renderId, durationSec, shots: plan.segments.length,
+    renderId,
+    durationSec,
+    shots: plan.segments.length,
     music: chosen ? `${chosen.title} — ${chosen.artist}` : "none",
     reusedCut,
     note: "The render is now playing in the user's preview panel.",

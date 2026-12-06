@@ -18,13 +18,19 @@ export async function saveOffer(projectId: string, options: { trackId: string; w
   const missing = ids.filter(id => !tracks.some(track => track.trackId === id));
   if (missing.length) throw new FatalError(`Unknown trackIds: ${missing.join(", ")}. Use trackIds returned by find_music.`);
   const trendingIds = new Set(trending.flatMap(list => list.tracks.map(track => track.trackId)));
-  const offered = tracks.map(track => ({ ...track, why: options.find(option => option.trackId === track.trackId)!.why, trending: trendingIds.has(track.trackId) }));
+  const offered = tracks.map(track => ({
+    ...track,
+    why: options.find(option => option.trackId === track.trackId)!.why,
+    trending: trendingIds.has(track.trackId),
+  }));
   const project = await loadProject(projectId);
   if (!project) throw new FatalError("This project has no clips yet. Ask the creator to attach clips first.");
   const now = Date.now();
   for (const { trending: _trending, ...track } of offered) project.musicCandidates[track.trackId] = { ...track, offeredAt: now };
   // Keep the most recent offers only.
-  const recent = Object.values(project.musicCandidates).sort((a, b) => b.offeredAt - a.offeredAt).slice(0, 60);
+  const recent = Object.values(project.musicCandidates)
+    .sort((a, b) => b.offeredAt - a.offeredAt)
+    .slice(0, 60);
   project.musicCandidates = Object.fromEntries(recent.map(track => [track.trackId, track]));
   await saveProject(project);
   return offered;

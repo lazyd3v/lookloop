@@ -1,19 +1,23 @@
 import { z } from "zod";
 import { overlaps, type TimeWindow } from "./timeline";
 
-export type SourceClip = {id: string; name: string; pathname: string};
+export type SourceClip = { id: string; name: string; pathname: string };
 export type ClipMetadata = SourceClip & { durationSec: number; width: number; height: number };
 export const reelPlanSchema = z.object({
   title: z.string().min(1).max(64),
   summary: z.string().min(1).max(320),
   decisions: z.array(z.string().min(1).max(180)).max(5).default([]),
-  segments: z.array(z.object({
-    clipId: z.string(),
-    startSec: z.number().min(0),
-    endSec: z.number().positive(),
-    overlay: z.string().max(36),
-    reason: z.string().min(1).max(180),
-  })).nonempty(),
+  segments: z
+    .array(
+      z.object({
+        clipId: z.string(),
+        startSec: z.number().min(0),
+        endSec: z.number().positive(),
+        overlay: z.string().max(36),
+        reason: z.string().min(1).max(180),
+      }),
+    )
+    .nonempty(),
   caption: z.string().max(250).default(""),
 });
 export type ReelPlan = z.output<typeof reelPlanSchema>;
@@ -33,9 +37,14 @@ export function validatePlan(input: unknown, clips: ClipMetadata[], constraints?
     }
     if (cutConstraints) {
       const bounds = cutConstraints.get(clip.id);
-      if (!bounds || bounds.avoidWindows.some(window => overlaps(segment, window)) ||
-          !bounds.usableWindows.some(window => window.startSec <= segment.startSec && segment.endSec <= window.endSec)) {
-        throw new Error(`Cut ${segment.startSec}–${segment.endSec}s of ${segment.clipId} must stay entirely inside one usable window and not overlap any avoid interval.`);
+      if (
+        !bounds ||
+        bounds.avoidWindows.some(window => overlaps(segment, window)) ||
+        !bounds.usableWindows.some(window => window.startSec <= segment.startSec && segment.endSec <= window.endSec)
+      ) {
+        throw new Error(
+          `Cut ${segment.startSec}–${segment.endSec}s of ${segment.clipId} must stay entirely inside one usable window and not overlap any avoid interval.`,
+        );
       }
     }
     if (seen.get(clip.id)?.some(s => s.startSec < segment.endSec && s.endSec > segment.startSec)) {

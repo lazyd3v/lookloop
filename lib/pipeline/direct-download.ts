@@ -71,9 +71,12 @@ mv -f -- "$out" "$final"`;
 /** Sizes of files in the VM, -1 for missing. `touch` marks found ones as recently used. */
 export async function fileSizes(vm: Pick<MediaVM, "run">, paths: string[], touch = false): Promise<number[]> {
   if (!paths.length) return [];
-  const out = await vm.run("sh", ["-c",
+  const out = await vm.run("sh", [
+    "-c",
     `for f in "$@"; do if [ -f "$f" ]; then wc -c < "$f" | tr -d " "; ${touch ? 'touch -c -- "$f"; ' : ""}else echo -1; fi; done`,
-    "sizes", ...paths]);
+    "sizes",
+    ...paths,
+  ]);
   const sizes = out.trim().split("\n").map(Number);
   if (sizes.length !== paths.length || sizes.some(n => !Number.isFinite(n))) throw new Error("Could not inspect staged files.");
   return sizes;
@@ -84,13 +87,21 @@ type Range = { item: DirectItem; part: string; first: number; last: number; url:
 async function fetchRanges(vm: MediaVM, ranges: Range[], connections: number): Promise<Range[]> {
   if (!ranges.length) return [];
   try {
-    await vm.run("sh", ["-c", FETCH_RANGES, "fetch-ranges", String(connections),
-      ...ranges.flatMap(({ url, part, first, last }) => [url, part, String(first), String(last)])]);
+    await vm.run("sh", [
+      "-c",
+      FETCH_RANGES,
+      "fetch-ranges",
+      String(connections),
+      ...ranges.flatMap(({ url, part, first, last }) => [url, part, String(first), String(last)]),
+    ]);
   } catch {
     // The VM's error text can echo the arguments, which hold presigned URLs. Drop it;
     // the size check below decides which ranges are missing.
   }
-  const sizes = await fileSizes(vm, ranges.map(range => range.part));
+  const sizes = await fileSizes(
+    vm,
+    ranges.map(range => range.part),
+  );
   return ranges.filter((range, i) => sizes[i] !== range.last - range.first + 1);
 }
 
@@ -100,7 +111,9 @@ async function fetchRanges(vm: MediaVM, ranges: Range[], connections: number): P
  * items it could not stage, which the caller copies through the relay.
  */
 export async function downloadDirect(
-  vm: MediaVM, items: DirectItem[], direct: DirectSource,
+  vm: MediaVM,
+  items: DirectItem[],
+  direct: DirectSource,
   { progress = () => {}, log = noStageLog }: { progress?: MediaProgress; log?: StageLog } = {},
 ): Promise<DirectItem[]> {
   if (!items.length) return [];
@@ -133,32 +146,47 @@ export async function downloadDirect(
   const rangeBytes = direct.rangeBytes ?? DEFAULT_RANGE_BYTES;
   const connections = direct.connections ?? DEFAULT_CONNECTIONS;
   const temps = new Map(ready.map(({ item }) => [item, `${item.path}.partial-${randomUUID()}`]));
-  const ranges: Range[] = ready.flatMap(({ item, url }) => planRanges(item.clip.size, rangeBytes)
-    .map(([first, last], k) => ({ item, url, first, last, part: `${temps.get(item)}.r${k}` })));
+  const ranges: Range[] = ready.flatMap(({ item, url }) =>
+    planRanges(item.clip.size, rangeBytes).map(([first, last], k) => ({ item, url, first, last, part: `${temps.get(item)}.r${k}` })),
+  );
   let missing = await fetchRanges(vm, ranges, connections);
   const retried = missing.length;
   if (missing.length) missing = await fetchRanges(vm, missing, connections);
   const fetchedMs = performance.now() - downloadStart;
   const failed = new Set(missing.map(({ item }) => item));
   log("download", fetchedMs, {
-    clips: ready.length, ranges: ranges.length, retried, failed: failed.size,
-    bytes: totalBytes, mbps: mbPerSecond(ready.filter(({ item }) => !failed.has(item)).reduce((s, { item }) => s + item.clip.size, 0), fetchedMs),
+    clips: ready.length,
+    ranges: ranges.length,
+    retried,
+    failed: failed.size,
+    bytes: totalBytes,
+    mbps: mbPerSecond(
+      ready.filter(({ item }) => !failed.has(item)).reduce((s, { item }) => s + item.clip.size, 0),
+      fetchedMs,
+    ),
   });
 
-  await Promise.all(ready.map(async ({ item }) => {
-    const temp = temps.get(item)!;
-    const parts = ranges.filter(range => range.item === item).map(range => range.part);
-    if (!failed.has(item)) {
-      try {
-        await vm.run("sh", ["-c", ASSEMBLE, "assemble", temp, item.path, String(item.clip.size), ...parts]);
-        log("clip-staged", performance.now() - downloadStart, {
-          clip: item.index + 1, bytes: item.clip.size, via: "direct", mbps: mbPerSecond(item.clip.size, performance.now() - downloadStart),
-        });
-        return;
-      } catch { /* Fall through: clean up and relay this clip. */ }
-    }
-    await vm.run("rm", ["-f", "--", temp, ...parts]).catch(() => undefined);
-    relay.push(item);
-  }));
+  await Promise.all(
+    ready.map(async ({ item }) => {
+      const temp = temps.get(item)!;
+      const parts = ranges.filter(range => range.item === item).map(range => range.part);
+      if (!failed.has(item)) {
+        try {
+          await vm.run("sh", ["-c", ASSEMBLE, "assemble", temp, item.path, String(item.clip.size), ...parts]);
+          log("clip-staged", performance.now() - downloadStart, {
+            clip: item.index + 1,
+            bytes: item.clip.size,
+            via: "direct",
+            mbps: mbPerSecond(item.clip.size, performance.now() - downloadStart),
+          });
+          return;
+        } catch {
+          /* Fall through: clean up and relay this clip. */
+        }
+      }
+      await vm.run("rm", ["-f", "--", temp, ...parts]).catch(() => undefined);
+      relay.push(item);
+    }),
+  );
   return relay;
 }

@@ -18,8 +18,21 @@ test("streams a synthetic MOV over 5 GB, then renders a vertical reel", {
   try {
     const clips = ["a", "b", "c"].map(id => ({ id, name: id, pathname: `${id}.mov` }));
     for (const clip of clips) {
-      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=purple:s=180x320:r=30",
-        "-t", "5.5", "-c:v", "libx264", "-threads", "1", join(dir, clip.pathname)]);
+      await exec("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=purple:s=180x320:r=30",
+        "-t",
+        "5.5",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        join(dir, clip.pathname),
+      ]);
     }
     // A valid, sparse QuickTime 'free' atom makes a large file without expensive encoding.
     const path = join(dir, clips[0].pathname);
@@ -33,18 +46,25 @@ test("streams a synthetic MOV over 5 GB, then renders a vertical reel", {
     try {
       await input.write(freeAtom, 0, freeAtom.length, smallSize);
       await input.truncate(targetSize);
-    } finally { await input.close(); }
+    } finally {
+      await input.close();
+    }
     const { video } = await produceReel(
       clips,
       async clip => createReadStream(join(dir, clip.pathname), { highWaterMark: 512 * 1024 }),
       async prepared => {
         assert.equal(prepared[0].durationSec, 5.5);
         return {
-          title: "Large input test", summary: "Three synthetic clips.", caption: "Synthetic footage.",
+          title: "Large input test",
+          summary: "Three synthetic clips.",
+          caption: "Synthetic footage.",
           decisions: ["Use all three inputs."],
           segments: prepared.map(clip => ({
-            clipId: clip.id, startSec: 0.25, endSec: 5.25,
-            overlay: "", reason: "Synthetic fixture.",
+            clipId: clip.id,
+            startSec: 0.25,
+            endSec: 5.25,
+            overlay: "",
+            reason: "Synthetic fixture.",
           })),
         };
       },
@@ -64,21 +84,25 @@ test("stages bounded chunks in source order despite out-of-order uploads", async
   const paths: string[] = [];
   let inFlight = 0;
   let maxInFlight = 0;
-  const parts = await stageSourceParts("source-0.mp4", (async function* () {
-    for (let i = 0; i < 71; i++) {
-      const chunk = Buffer.alloc((1024 * 1024) + i, i);
-      originals.update(chunk);
-      yield chunk;
-    }
-  })(), async (name, content) => {
-    inFlight++;
-    maxInFlight = Math.max(inFlight, maxInFlight);
-    assert.ok(content.byteLength <= 16 * 1024 * 1024);
-    paths.push(name);
-    staged.update(content);
-    await new Promise(resolve => setTimeout(resolve, 20 - paths.length));
-    inFlight--;
-  });
+  const parts = await stageSourceParts(
+    "source-0.mp4",
+    (async function* () {
+      for (let i = 0; i < 71; i++) {
+        const chunk = Buffer.alloc(1024 * 1024 + i, i);
+        originals.update(chunk);
+        yield chunk;
+      }
+    })(),
+    async (name, content) => {
+      inFlight++;
+      maxInFlight = Math.max(inFlight, maxInFlight);
+      assert.ok(content.byteLength <= 16 * 1024 * 1024);
+      paths.push(name);
+      staged.update(content);
+      await new Promise(resolve => setTimeout(resolve, 20 - paths.length));
+      inFlight--;
+    },
+  );
   assert.equal(maxInFlight, 4);
   assert.equal(inFlight, 0);
   assert.deepEqual(parts, paths);

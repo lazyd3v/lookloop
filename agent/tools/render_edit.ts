@@ -10,7 +10,9 @@ export default defineTool({
     delta: (_input, partial) => progressLabel(partial) ?? "",
     complete: (_input, output) => {
       const { durationSec, shots } = output as { durationSec?: number; shots?: number };
-      return typeof durationSec === "number" ? `Rendered ${durationSec.toFixed(1)} s · ${shots} shot${shots === 1 ? "" : "s"}` : "Rendered the edit";
+      return typeof durationSec === "number"
+        ? `Rendered ${durationSec.toFixed(1)} s · ${shots} shot${shots === 1 ? "" : "s"}`
+        : "Rendered the edit";
     },
   },
   async *execute(input, ctx) {

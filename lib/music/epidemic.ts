@@ -20,7 +20,12 @@ const TRENDING_COLLECTIONS = ["Now Trending", "Viral Reels"];
 const CACHE_MS = 55 * 60_000;
 
 export class EpidemicError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
 }
 
 function apiKey() {
@@ -73,17 +78,29 @@ function toTrack(raw: RawTrack): MusicTrack {
   };
 }
 
-const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
-});
+const wait = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
 
 /**
  * One GET against the API. Array params repeat their key (`mood=a&mood=b`),
  * which is the only array form the API accepts. 429 and 5xx answers are
  * retried a few times, honoring `Retry-After`.
  */
-async function apiGet(path: string, params: Record<string, string | number | string[] | undefined> = {}, signal?: AbortSignal): Promise<unknown> {
+async function apiGet(
+  path: string,
+  params: Record<string, string | number | string[] | undefined> = {},
+  signal?: AbortSignal,
+): Promise<unknown> {
   const url = new URL(path, BASE_URL);
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined) continue;
@@ -101,13 +118,16 @@ async function apiGet(path: string, params: Record<string, string | number | str
       await wait(Number.isFinite(after) && after > 0 ? Math.min(after, 10) * 1000 : 250 * 2 ** attempt, signal);
       continue;
     }
-    const body = await response.json().catch(() => null) as { message?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
     const detail = typeof body?.message === "string" ? body.message.slice(0, 200) : response.statusText;
     throw new EpidemicError(
-      response.status === 402 ? "The Epidemic Sound account is out of credits." :
-      response.status === 401 || response.status === 403 ? "Epidemic Sound rejected the API key." :
-      response.status === 429 ? "Epidemic Sound's request limit is reached; try again later." :
-      `Epidemic Sound request failed (${response.status}): ${detail}`,
+      response.status === 402
+        ? "The Epidemic Sound account is out of credits."
+        : response.status === 401 || response.status === 403
+          ? "Epidemic Sound rejected the API key."
+          : response.status === 429
+            ? "Epidemic Sound's request limit is reached; try again later."
+            : `Epidemic Sound request failed (${response.status}): ${detail}`,
       response.status,
     );
   }
@@ -141,8 +161,12 @@ export function trendingTracks(signal?: AbortSignal): Promise<{ collection: stri
   return cached("trending", CACHE_MS, async () => {
     const { collections } = collectionsSchema.parse(await apiGet("/v0/collections", { limit: 20, excludeField: "tracks" }, signal));
     const wanted = TRENDING_COLLECTIONS.flatMap(name => collections.filter(c => c.name.toLowerCase() === name.toLowerCase()));
-    return Promise.all(wanted.map(async ({ id, name }) =>
-      ({ collection: name, tracks: parseTracks(await apiGet(`/v0/collections/${encodeURIComponent(id)}`, { limit: 30 }, signal)) })));
+    return Promise.all(
+      wanted.map(async ({ id, name }) => ({
+        collection: name,
+        tracks: parseTracks(await apiGet(`/v0/collections/${encodeURIComponent(id)}`, { limit: 30 }, signal)),
+      })),
+    );
   });
 }
 
@@ -162,14 +186,15 @@ export function searchTracks(query: MusicQuery, signal?: AbortSignal): Promise<M
     term: query.term?.slice(0, 500) || undefined,
     mood: query.moods?.length ? query.moods : undefined,
     genre: query.genres?.length ? query.genres : undefined,
-    bpmMin: query.bpmMin, bpmMax: query.bpmMax,
+    bpmMin: query.bpmMin,
+    bpmMax: query.bpmMax,
     vocalType: query.vocals === "none" ? "NONE" : undefined,
     filterBehaviour: "anyOf",
-    sort: query.term ? "Relevance" : "Popularity", order: "desc",
+    sort: query.term ? "Relevance" : "Popularity",
+    order: "desc",
     limit: Math.min(60, query.limit ?? 20),
   };
-  return cached(`search:${JSON.stringify(params)}`, CACHE_MS, async () =>
-    parseTracks(await apiGet("/v0/tracks/search", params, signal)));
+  return cached(`search:${JSON.stringify(params)}`, CACHE_MS, async () => parseTracks(await apiGet("/v0/tracks/search", params, signal)));
 }
 
 /** Current metadata for specific tracks, in the order given. Free. */
@@ -187,8 +212,11 @@ const linkSchema = z.object({ url: z.string().url(), expires: z.string().optiona
  * it expires, so replaying a preview doesn't cost another call.
  */
 export function previewUrl(trackId: string, signal?: AbortSignal): Promise<string> {
-  return cached(`preview:${trackId}`, 6 * 60 * 60_000, async () =>
-    linkSchema.parse(await apiGet(`/v0/tracks/${encodeURIComponent(trackId)}/stream`, {}, signal)).url);
+  return cached(
+    `preview:${trackId}`,
+    6 * 60 * 60_000,
+    async () => linkSchema.parse(await apiGet(`/v0/tracks/${encodeURIComponent(trackId)}/stream`, {}, signal)).url,
+  );
 }
 
 /**
@@ -198,14 +226,17 @@ export function previewUrl(trackId: string, signal?: AbortSignal): Promise<strin
  * valid for about an hour; fetching it is free (see `fetchAudio`).
  */
 export async function requestDownloadLink(trackId: string, signal?: AbortSignal): Promise<string> {
-  return linkSchema.parse(await apiGet(`/v0/tracks/${encodeURIComponent(trackId)}/download`, { format: "mp3", quality: "high" }, signal)).url;
+  return linkSchema.parse(await apiGet(`/v0/tracks/${encodeURIComponent(trackId)}/download`, { format: "mp3", quality: "high" }, signal))
+    .url;
 }
 
 /** Fetches the audio behind a download link. Free, so it retries generously. */
 export async function fetchAudio(url: string, signal?: AbortSignal): Promise<Uint8Array> {
   // Epidemic's audio CDN can answer 406 from its firewall for a moment.
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) });
+    const response = await fetch(url, {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
+    });
     if (response.ok) {
       const data = new Uint8Array(await response.arrayBuffer());
       if (data.length < 10_000) throw new EpidemicError("Epidemic Sound returned an empty audio file.");

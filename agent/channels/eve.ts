@@ -10,7 +10,7 @@ import { PROJECT_HEADER } from "../../lib/studio/session";
  * can't send it). Every request also names the studio project it works on;
  * tools read it from the caller's attributes.
  */
-const studioBrowser: AuthFn<Request> = (request) => {
+const studioBrowser: AuthFn<Request> = request => {
   const projectId = request.headers.get(PROJECT_HEADER) ?? "";
   if (!validJobId(projectId) || !authorizedRequest(request)) return null;
   return {

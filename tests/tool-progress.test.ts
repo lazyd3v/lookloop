@@ -18,10 +18,20 @@ test("withProgress yields each reported step before returning the result", async
   });
   const steps: string[] = [];
   let next = await generator.next();
-  while (!next.done) { steps.push(next.value.step); next = await generator.next(); }
+  while (!next.done) {
+    steps.push(next.value.step);
+    next = await generator.next();
+  }
   assert.deepEqual(steps, ["one", "two"]);
   assert.equal(next.value, 42);
-  await assert.rejects(collect(withProgress(async () => { throw new Error("boom"); })), /boom/);
+  await assert.rejects(
+    collect(
+      withProgress(async () => {
+        throw new Error("boom");
+      }),
+    ),
+    /boom/,
+  );
 });
 
 test("progressLabel reads running steps only", () => {
@@ -31,17 +41,17 @@ test("progressLabel reads running steps only", () => {
 });
 
 test("withProgress carries the percent across steps and only lets it rise below 100", async () => {
-  const updates = await collect(withProgress(async report => {
-    report("Staging");
-    report(undefined, 12.7);
-    report("Proxy for clip 1");
-    report(undefined, 5);
-    report(undefined, 12.9);
-    report(undefined, 140);
-  }));
-  assert.deepEqual(updates.map(progressLabel), [
-    "Staging", "Staging · 12%", "Proxy for clip 1 · 12%", "Proxy for clip 1 · 99%",
-  ]);
+  const updates = await collect(
+    withProgress(async report => {
+      report("Staging");
+      report(undefined, 12.7);
+      report("Proxy for clip 1");
+      report(undefined, 5);
+      report(undefined, 12.9);
+      report(undefined, 140);
+    }),
+  );
+  assert.deepEqual(updates.map(progressLabel), ["Staging", "Staging · 12%", "Proxy for clip 1 · 12%", "Proxy for clip 1 · 99%"]);
 });
 
 test("parseProgress splits a trailing percent from the step", () => {

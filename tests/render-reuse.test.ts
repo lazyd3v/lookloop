@@ -25,14 +25,50 @@ test("render_edit reuses a stored cut when only the music changes, without the s
     const trackId = randomUUID();
     await mkdir(join(data, "clips"), { recursive: true });
     await mkdir(join(data, "music"), { recursive: true });
-    await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30", "-t", "6", "-c:v", "libx264", "-threads", "1", join(data, clip.pathname)]);
-    await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100", "-t", "8", "-c:a", "libmp3lame", join(data, musicPath(trackId))]);
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=180x320:rate=30",
+      "-t",
+      "6",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      join(data, clip.pathname),
+    ]);
+    await exec("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=880:sample_rate=44100",
+      "-t",
+      "8",
+      "-c:a",
+      "libmp3lame",
+      join(data, musicPath(trackId)),
+    ]);
     clip.size = (await readFile(join(data, clip.pathname))).length;
     const project = emptyProject(projectId);
     project.clips.push({ ...clip, addedAt: Date.now() });
     project.analysis[clip.id] = {
-      clipId: clip.id, durationSec: 6, width: 180, height: 320, description: "Test.", shotType: "other", moments: [],
-      usableWindows: [{ startSec: 0, endSec: 6 }], avoidWindows: [], audio: { kind: "uncertain", summary: "" }, name: clip.name, model: "synthetic",
+      clipId: clip.id,
+      durationSec: 6,
+      width: 180,
+      height: 320,
+      description: "Test.",
+      shotType: "other",
+      moments: [],
+      usableWindows: [{ startSec: 0, endSec: 6 }],
+      avoidWindows: [],
+      audio: { kind: "uncertain", summary: "" },
+      name: clip.name,
+      model: "synthetic",
     } as (typeof project.analysis)[string];
     project.soundtrack = { trackId, title: "Track", artist: "Artist", moods: [], genres: [], chosenAt: Date.now() };
     await saveProject(project);
@@ -49,15 +85,24 @@ test("render_edit reuses a stored cut when only the music changes, without the s
       return { ...result, steps };
     };
     const streams = async (renderId: string) =>
-      (await exec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", join(data, reelPath(renderId))])).stdout.trim().split("\n").sort();
-    const pictures = async (file: string) => (await exec("ffmpeg", ["-v", "error", "-i", join(data, file), "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).stdout;
+      (
+        await exec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", join(data, reelPath(renderId))])
+      ).stdout
+        .trim()
+        .split("\n")
+        .sort();
+    const pictures = async (file: string) =>
+      (await exec("ffmpeg", ["-v", "error", "-i", join(data, file), "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).stdout;
     const segments = [0, 2, 4].map(startSec => ({ clipId: clip.id, startSec, endSec: startSec + 1, reason: "Test." }));
 
     const first = await render({ title: "With music", summary: "Three shots.", segments });
     assert.equal(first.reusedCut, false);
     assert.deepEqual(await streams(first.renderId), ["audio", "video"]);
     const { cutKey } = await import("../lib/pipeline/media");
-    const key = cutKey(segments.map(segment => ({ ...segment, overlay: "" })), [clip]);
+    const key = cutKey(
+      segments.map(segment => ({ ...segment, overlay: "" })),
+      [clip],
+    );
     assert.ok(key);
     assert.equal(await pictures(cutPath(key)), await pictures(reelPath(first.renderId)), "the cut is stored beside a render with music");
 
@@ -78,14 +123,29 @@ test("render_edit reuses a stored cut when only the music changes, without the s
     assert.equal(await pictures(reelPath(again.renderId)), await pictures(reelPath(first.renderId)));
 
     const saved = await loadProject(projectId);
-    assert.deepEqual(saved?.renders.map(r => [r.segments.length, r.music?.startSec]), [[3, 0], [3, undefined], [3, 2]]);
+    assert.deepEqual(
+      saved?.renders.map(r => [r.segments.length, r.music?.startSec]),
+      [
+        [3, 0],
+        [3, undefined],
+        [3, 2],
+      ],
+    );
     assert.equal(saved?.renders[1].decisions.length, 0);
 
-    await assert.rejects(async () => { await render({ title: "x", summary: "x", fromRenderId: randomUUID() }); }, /Unknown fromRenderId/);
-    await assert.rejects(async () => { await render({ title: "x", summary: "x", fromRenderId: first.renderId, segments }); }, /not both/);
-    await assert.rejects(async () => { await render({ title: "x", summary: "x" }); }, /segments/);
+    await assert.rejects(async () => {
+      await render({ title: "x", summary: "x", fromRenderId: randomUUID() });
+    }, /Unknown fromRenderId/);
+    await assert.rejects(async () => {
+      await render({ title: "x", summary: "x", fromRenderId: first.renderId, segments });
+    }, /not both/);
+    await assert.rejects(async () => {
+      await render({ title: "x", summary: "x" });
+    }, /segments/);
     // A different cut still needs the footage.
-    await assert.rejects(async () => { await render({ title: "x", summary: "x", segments: segments.slice(0, 2) }); });
+    await assert.rejects(async () => {
+      await render({ title: "x", summary: "x", segments: segments.slice(0, 2) });
+    });
   } finally {
     await rm(data, { recursive: true, force: true });
     await rm(workspaceDir, { recursive: true, force: true });

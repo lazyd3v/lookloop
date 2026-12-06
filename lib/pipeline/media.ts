@@ -8,10 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { downloadDirect, fileSizes, type DirectItem, type DirectSource } from "./direct-download";
-import {
-  checkClips, validatePlan,
-  type ClipMetadata, type ReelPlan, type SourceClip,
-} from "./plan";
+import { checkClips, validatePlan, type ClipMetadata, type ReelPlan, type SourceClip } from "./plan";
 import { mbPerSecond, noStageLog, timed, type StageLog } from "./timing";
 
 const exec = promisify(execFile);
@@ -20,12 +17,15 @@ const OVERLAY_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 // Only needed for local experimentation or deployments without a prepared image.
 // Limit individual HTTP requests as well as the full apt command.
 const APT_LIMITS = [
-  "-o", "Acquire::Retries=0",
-  "-o", "Acquire::http::Timeout=8",
-  "-o", "Acquire::https::Timeout=8",
-  "-o", "Acquire::ForceIPv4=true",
+  "-o",
+  "Acquire::Retries=0",
+  "-o",
+  "Acquire::http::Timeout=8",
+  "-o",
+  "Acquire::https::Timeout=8",
+  "-o",
+  "Acquire::ForceIPv4=true",
 ];
-
 
 export type MediaVM = {
   /** For timing logs: a project's reused sandbox, a single-use sandbox, or a local directory. */
@@ -141,7 +141,7 @@ async function* splitSource(source: ClipStream) {
   let part = Buffer.allocUnsafe(PART_BYTES);
   let used = 0;
   for await (const chunk of validatedSource(source)) {
-    for (let offset = 0; offset < chunk.length;) {
+    for (let offset = 0; offset < chunk.length; ) {
       const count = Math.min(PART_BYTES - used, chunk.length - offset);
       part.set(chunk.subarray(offset, offset + count), used);
       offset += count;
@@ -167,7 +167,12 @@ export async function stageSourceParts(file: string, source: ClipStream, writePa
     for await (const content of splitSource(source)) {
       const path = `${file}.part-${parts.length}`;
       parts.push(path);
-      batch.push(writePart(path, content).catch(error => { failed = true; cause = error; }));
+      batch.push(
+        writePart(path, content).catch(error => {
+          failed = true;
+          cause = error;
+        }),
+      );
       if (batch.length === UPLOAD_CONCURRENCY) {
         await Promise.all(batch.splice(0));
         if (failed) throw cause;
@@ -207,14 +212,16 @@ export function localVM(dir: string, keep: boolean, allowEgress?: (hosts: string
       if (!onStdout) return (await exec(program, args, { cwd: dir, timeout: 900_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
       return streamLocal(program, args, dir, onStdout);
     },
-    read: (file) => readFile(join(dir, file)),
+    read: file => readFile(join(dir, file)),
     write: (file, data) => writeFile(join(dir, file), data),
     async writeSource(file, source) {
       const temp = join(dir, `${file}.partial-${randomUUID()}`);
       try {
         await pipeline(Readable.from(validatedSource(source)), createWriteStream(temp, { flags: "wx" }));
         await rename(temp, join(dir, file));
-      } finally { await rm(temp, { force: true }); }
+      } finally {
+        await rm(temp, { force: true });
+      }
     },
     release: keep ? async () => {} : () => rm(dir, { force: true, recursive: true }),
   };
@@ -226,16 +233,28 @@ function streamLocal(program: string, args: string[], cwd: string, onStdout: (te
     const child = spawn(program, args, { cwd, timeout: 900_000, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; onStdout(text); });
-    child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr = (stderr + text).slice(-4000); });
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      stdout += text;
+      onStdout(text);
+    });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr = (stderr + text).slice(-4000);
+    });
     child.on("error", reject);
-    child.on("close", code => code === 0 ? resolve(stdout)
-      : reject(new Error(`${program} exited with code ${code}.${stderr && ` ${stderr.trim()}`}`)));
+    child.on("close", code =>
+      code === 0 ? resolve(stdout) : reject(new Error(`${program} exited with code ${code}.${stderr && ` ${stderr.trim()}`}`)),
+    );
   });
 }
 
 type SandboxInstance = InstanceType<typeof import("@vercel/sandbox").Sandbox>;
-type RunInSandbox = (program: string, args: string[], sudo?: boolean, timeoutMs?: number, onStdout?: (text: string) => void) => Promise<string>;
+type RunInSandbox = (
+  program: string,
+  args: string[],
+  sudo?: boolean,
+  timeoutMs?: number,
+  onStdout?: (text: string) => void,
+) => Promise<string>;
 
 function sandboxRunner(sandbox: SandboxInstance): RunInSandbox {
   return async (program, args, sudo = false, timeoutMs, onStdout) => {
@@ -251,7 +270,10 @@ function sandboxRunner(sandbox: SandboxInstance): RunInSandbox {
       const running = await sandbox.runCommand({ ...params, detached: true });
       let stdout = "";
       for await (const line of running.logs()) {
-        if (line.stream === "stdout") { stdout += line.data; onStdout(line.data); }
+        if (line.stream === "stdout") {
+          stdout += line.data;
+          onStdout(line.data);
+        }
       }
       const finished = await running.wait();
       if (finished.exitCode !== 0) throw new Error(`Sandbox ${program} exited with code ${finished.exitCode}.`);
@@ -259,18 +281,20 @@ function sandboxRunner(sandbox: SandboxInstance): RunInSandbox {
     }
     const command = await sandbox.runCommand(params);
     if (command.exitCode !== 0) {
-      if (program === "apt-get") console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
+      if (program === "apt-get")
+        console.error("LookLoop FFmpeg installation:", (await command.stderr()).replace(/https?:\/\/\S+/gi, "[url]").slice(-700));
       throw new Error(`Sandbox ${program} exited with code ${command.exitCode}.`);
     }
     return command.stdout();
   };
 }
 
-const checkTools = (run: RunInSandbox) => Promise.all([
-  run("ffmpeg", ["-version"], false, 5_000),
-  run("ffprobe", ["-version"], false, 5_000),
-  run("test", ["-r", OVERLAY_FONT], false, 5_000),
-]);
+const checkTools = (run: RunInSandbox) =>
+  Promise.all([
+    run("ffmpeg", ["-version"], false, 5_000),
+    run("ffprobe", ["-version"], false, 5_000),
+    run("test", ["-r", OVERLAY_FONT], false, 5_000),
+  ]);
 
 type SandboxPolicy = SandboxInstance["networkPolicy"];
 /**
@@ -283,8 +307,12 @@ export function isRestrictedPolicy(policy: SandboxPolicy | unknown): boolean {
   if (!policy || typeof policy !== "object") return false;
   const entries = Object.entries(policy).filter(([, value]) => value !== undefined);
   const allow = (policy as { allow?: unknown }).allow;
-  return entries.length === 1 && entries[0][0] === "allow" && Array.isArray(allow) &&
-    allow.every(host => typeof host === "string" && /^[a-z0-9.-]+$/i.test(host));
+  return (
+    entries.length === 1 &&
+    entries[0][0] === "allow" &&
+    Array.isArray(allow) &&
+    allow.every(host => typeof host === "string" && /^[a-z0-9.-]+$/i.test(host))
+  );
 }
 
 function sandboxVM(sandbox: SandboxInstance, run: RunInSandbox, release: () => Promise<void>, kind: "warm" | "one-shot"): MediaVM {
@@ -310,12 +338,24 @@ function sandboxVM(sandbox: SandboxInstance, run: RunInSandbox, release: () => P
     async writeSource(file, source) {
       const temp = `${file}.partial-${randomUUID()}`;
       const parts = await stageSourceParts(temp, source, (path, content) =>
-        sandbox.writeFiles([{ path, content }], { signal: AbortSignal.timeout(45_000) }));
+        sandbox.writeFiles([{ path, content }], { signal: AbortSignal.timeout(45_000) }),
+      );
       // The names are fixed by LookLoop, not source filenames. Positional args
       // (no interpolation) keep assembly safe even if the name rules change.
       // The rename publishes the file only once it is complete.
-      await run("sh", ["-ec", 'out="$1"; final="$2"; shift 2; cat -- "$@" > "$out"; rm -- "$@"; mv -f -- "$out" "$final"',
-        "assemble", temp, file, ...parts], false, 300_000);
+      await run(
+        "sh",
+        [
+          "-ec",
+          'out="$1"; final="$2"; shift 2; cat -- "$@" > "$out"; rm -- "$@"; mv -f -- "$out" "$final"',
+          "assemble",
+          temp,
+          file,
+          ...parts,
+        ],
+        false,
+        300_000,
+      );
     },
     release,
   };
@@ -340,8 +380,12 @@ async function oneShotSandbox(snapshotId: string | undefined): Promise<MediaVM> 
   const sandbox = await (async () => {
     if (snapshotId) {
       try {
-        const vm = await Sandbox.create({ ...vmOptions, signal: AbortSignal.timeout(25_000),
-          networkPolicy: "deny-all", source: { type: "snapshot", snapshotId } });
+        const vm = await Sandbox.create({
+          ...vmOptions,
+          signal: AbortSignal.timeout(25_000),
+          networkPolicy: "deny-all",
+          source: { type: "snapshot", snapshotId },
+        });
         fromSnapshot = true;
         return vm;
       } catch (cause) {
@@ -350,21 +394,38 @@ async function oneShotSandbox(snapshotId: string | undefined): Promise<MediaVM> 
       }
     }
     return Sandbox.create({ ...vmOptions, signal: AbortSignal.timeout(25_000), networkPolicy: "allow-all" });
-  })().catch((cause: unknown) => { throw new MediaSetupError(cause); });
+  })().catch((cause: unknown) => {
+    throw new MediaSetupError(cause);
+  });
   const run = sandboxRunner(sandbox);
   try {
     if (fromSnapshot) {
       // Fail closed rather than attempting package installation against private inputs.
       await checkTools(run);
     } else {
-      try { await checkTools(run); }
-      catch {
+      try {
+        await checkTools(run);
+      } catch {
         // On the Vercel Ubuntu image, HTTPS reaches the official mirrors reliably;
         // HTTP was observed to hang. Leave other repositories and trust unchanged.
-        await run("sed", ["-i", "-E", 's#http://((archive|security)\\.ubuntu\\.com/ubuntu/?)([[:space:]]|$)#https://\\1\\3#g',
-          "/etc/apt/sources.list.d/ubuntu.sources"], true, 5_000);
+        await run(
+          "sed",
+          [
+            "-i",
+            "-E",
+            "s#http://((archive|security)\\.ubuntu\\.com/ubuntu/?)([[:space:]]|$)#https://\\1\\3#g",
+            "/etc/apt/sources.list.d/ubuntu.sources",
+          ],
+          true,
+          5_000,
+        );
         await run("apt-get", [...APT_LIMITS, "-o", "APT::Update::Error-Mode=any", "update", "-qq"], true, 55_000);
-        await run("apt-get", [...APT_LIMITS, "install", "-qq", "-y", "--no-install-recommends", "ffmpeg", "fonts-dejavu-core"], true, 65_000);
+        await run(
+          "apt-get",
+          [...APT_LIMITS, "install", "-qq", "-y", "--no-install-recommends", "ffmpeg", "fonts-dejavu-core"],
+          true,
+          65_000,
+        );
         await checkTools(run);
       }
       await sandbox.update({ networkPolicy: "deny-all" }, { signal: AbortSignal.timeout(10_000) });
@@ -373,7 +434,14 @@ async function oneShotSandbox(snapshotId: string | undefined): Promise<MediaVM> 
     await sandbox.stop({ signal: AbortSignal.timeout(8_000) }).catch(() => undefined);
     throw new MediaSetupError(cause);
   }
-  return sandboxVM(sandbox, run, async () => { await sandbox.stop(); }, "one-shot");
+  return sandboxVM(
+    sandbox,
+    run,
+    async () => {
+      await sandbox.stop();
+    },
+    "one-shot",
+  );
 }
 
 /**
@@ -391,9 +459,15 @@ async function warmSandbox(workspace: string, snapshotId: string): Promise<Media
   let sandbox: SandboxInstance;
   try {
     sandbox = await Sandbox.getOrCreate({
-      name, persistent: true, snapshotExpiration: KEEP_DISK_MS, keepLastSnapshots: { count: 1 },
-      resources: { vcpus: 4 }, timeout: KEEP_WARM_MS,
-      networkPolicy: "deny-all", source: { type: "snapshot", snapshotId }, signal: signal(),
+      name,
+      persistent: true,
+      snapshotExpiration: KEEP_DISK_MS,
+      keepLastSnapshots: { count: 1 },
+      resources: { vcpus: 4 },
+      timeout: KEEP_WARM_MS,
+      networkPolicy: "deny-all",
+      source: { type: "snapshot", snapshotId },
+      signal: signal(),
     });
   } catch {
     // Another worker may have created it between our lookup and create.
@@ -427,13 +501,20 @@ async function warmSandbox(workspace: string, snapshotId: string): Promise<Media
     await sandbox.stop({ signal: AbortSignal.timeout(15_000) });
     await checkTools(run);
   }
-  const timer = setInterval(() => { keepAlive().catch(() => undefined); }, KEEP_ALIVE_INTERVAL_MS);
+  const timer = setInterval(() => {
+    keepAlive().catch(() => undefined);
+  }, KEEP_ALIVE_INTERVAL_MS);
   timer.unref?.();
-  return sandboxVM(sandbox, run, async () => {
-    clearInterval(timer);
-    // Restart the idle window from the end of this operation.
-    await keepAlive().catch(() => undefined);
-  }, "warm");
+  return sandboxVM(
+    sandbox,
+    run,
+    async () => {
+      clearInterval(timer);
+      // Restart the idle window from the end of this operation.
+      await keepAlive().catch(() => undefined);
+    },
+    "warm",
+  );
 }
 
 /**
@@ -455,8 +536,10 @@ async function openMediaVM(mode: Mode, workspace?: string): Promise<MediaVM> {
     try {
       return await warmSandbox(workspace, snapshotId);
     } catch (cause) {
-      console.warn("LookLoop warm media sandbox is unavailable; using a one-shot sandbox.",
-        cause instanceof Error ? cause.message.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 300) : "");
+      console.warn(
+        "LookLoop warm media sandbox is unavailable; using a one-shot sandbox.",
+        cause instanceof Error ? cause.message.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 300) : "",
+      );
     }
   }
   return oneShotSandbox(snapshotId);
@@ -470,7 +553,7 @@ const ffFlags = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
  * of `outputSec` written so far (0–1). `args` must not write to stdout.
  */
 async function ffmpegTracked(vm: MediaVM, args: string[], outputSec: number, onFraction?: (fraction: number) => void) {
-  if (!onFraction || !(outputSec > 0)) return void await vm.run("ffmpeg", args);
+  if (!onFraction || !(outputSec > 0)) return void (await vm.run("ffmpeg", args));
   let pending = "";
   await vm.run("ffmpeg", ["-progress", "pipe:1", "-nostats", ...args], text => {
     const lines = (pending + text).split("\n");
@@ -499,8 +582,11 @@ async function makeRoom(vm: MediaVM, bytes: number, keep: Set<string>) {
   const available = async () => Number((await vm.run("df", ["-Pk", SOURCES_DIR])).trim().split("\n").at(-1)?.split(/\s+/)[3]) * 1024;
   let free = await available();
   if (!Number.isFinite(free) || free >= bytes + DISK_HEADROOM_BYTES) return;
-  const oldestFirst = (await vm.run("ls", ["-tr", SOURCES_DIR])).split("\n")
-    .filter(name => name.endsWith(".media")).map(name => `${SOURCES_DIR}/${name}`).filter(path => !keep.has(path));
+  const oldestFirst = (await vm.run("ls", ["-tr", SOURCES_DIR]))
+    .split("\n")
+    .filter(name => name.endsWith(".media"))
+    .map(name => `${SOURCES_DIR}/${name}`)
+    .filter(path => !keep.has(path));
   for (const path of oldestFirst) {
     await vm.run("rm", ["-f", "--", path]);
     free = await available();
@@ -516,10 +602,20 @@ type StageOptions = Pick<MediaOptions, "progress" | "direct" | "log">;
 
 async function probeClip(vm: MediaVM, clip: MediaSource, path: string): Promise<ClipMetadata> {
   try {
-    const probe = JSON.parse(await vm.run("ffprobe", [
-      "-v", "error", ...inputFlags, "-select_streams", "v:0",
-      "-show_entries", "stream=width,height,duration:format=duration", "-of", "json", path,
-    ])) as { streams?: Array<{width?: number; height?: number; duration?: string}>; format?: {duration?:string} };
+    const probe = JSON.parse(
+      await vm.run("ffprobe", [
+        "-v",
+        "error",
+        ...inputFlags,
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height,duration:format=duration",
+        "-of",
+        "json",
+        path,
+      ]),
+    ) as { streams?: Array<{ width?: number; height?: number; duration?: string }>; format?: { duration?: string } };
     const video = probe.streams?.[0];
     const duration = parseNumber(video?.duration) ?? parseNumber(probe.format?.duration);
     if (!video?.width || !video?.height || !duration) throw new Error("Unsupported clip.");
@@ -535,8 +631,12 @@ async function probeClip(vm: MediaVM, clip: MediaSource, path: string): Promise<
  * downloaded by the VM in parallel when `direct` is given; the rest, or any
  * that fail, are relayed through this process one at a time.
  */
-export async function stageClips(vm: MediaVM, clips: MediaSource[], load: LoadSource,
-  { progress = noProgress, direct, log = noStageLog }: StageOptions = {}): Promise<Staged> {
+export async function stageClips(
+  vm: MediaVM,
+  clips: MediaSource[],
+  load: LoadSource,
+  { progress = noProgress, direct, log = noStageLog }: StageOptions = {},
+): Promise<Staged> {
   const start = performance.now();
   const paths = new Map(clips.map(clip => [clip.id, sourcePath(clip)]));
   const wanted = clips.map(clip => paths.get(clip.id)!);
@@ -552,9 +652,15 @@ export async function stageClips(vm: MediaVM, clips: MediaSource[], load: LoadSo
   });
 
   if (missing.length || unsized.length) {
-    await vm.run("find", [SOURCES_DIR, "-maxdepth", "1", "-name", "*.partial-*", "-mmin", `+${STALE_PARTIAL_MINUTES}`, "-delete"]).catch(() => undefined);
+    await vm
+      .run("find", [SOURCES_DIR, "-maxdepth", "1", "-name", "*.partial-*", "-mmin", `+${STALE_PARTIAL_MINUTES}`, "-delete"])
+      .catch(() => undefined);
     // Evict before any download, for everything this operation will add.
-    await makeRoom(vm, missing.reduce((sum, { clip }) => sum + clip.size, 0), keep);
+    await makeRoom(
+      vm,
+      missing.reduce((sum, { clip }) => sum + clip.size, 0),
+      keep,
+    );
   }
   const relay = direct && vm.allowEgress ? await downloadDirect(vm, missing, direct, { progress, log }) : missing;
   for (const { clip, index, path } of [...relay, ...unsized].sort((a, b) => a.index - b.index)) {
@@ -563,16 +669,31 @@ export async function stageClips(vm: MediaVM, clips: MediaSource[], load: LoadSo
     // Transfer and decode errors are distinct in logs.
     await vm.writeSource(path, await load(clip));
     const took = performance.now() - relayStart;
-    log("clip-staged", took, { clip: index + 1, bytes: clip.size ?? -1, via: "relay", ...(clip.size && { mbps: mbPerSecond(clip.size, took) }) });
+    log("clip-staged", took, {
+      clip: index + 1,
+      bytes: clip.size ?? -1,
+      via: "relay",
+      ...(clip.size && { mbps: mbPerSecond(clip.size, took) }),
+    });
   }
 
   const metadata = await Promise.all(clips.map((clip, i) => probeClip(vm, clip, wanted[i])));
   checkClips(metadata);
-  log("sources-ready", performance.now() - start, { clips: clips.length, downloaded: missing.length - relay.length, relayed: relay.length + unsized.length });
+  log("sources-ready", performance.now() - start, {
+    clips: clips.length,
+    downloaded: missing.length - relay.length,
+    relayed: relay.length + unsized.length,
+  });
   return { metadata, paths };
 }
 
-function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: string, progress = noProgress, log = noStageLog): PreparedClip[] {
+function prepareAnalysis(
+  vm: MediaVM,
+  { metadata, paths }: Staged,
+  workDir: string,
+  progress = noProgress,
+  log = noStageLog,
+): PreparedClip[] {
   // Split long sources into equally sized continuous windows so no short tail
   // is lost. Produce proxies on demand to bound memory, not source duration.
   return metadata.map((clip, i) => ({
@@ -583,20 +704,69 @@ function prepareAnalysis(vm: MediaVM, { metadata, paths }: Staged, workDir: stri
       for (let part = 0; part < windows; part++) {
         const startSec = clip.durationSec * (part / windows);
         const durationSec = clip.durationSec * ((part + 1) / windows) - startSec;
-        progress(windows === 1
-          ? `Making an analysis proxy for clip ${i + 1} of ${metadata.length}`
-          : `Making an analysis proxy for clip ${i + 1} of ${metadata.length} (part ${part + 1} of ${windows})`);
+        progress(
+          windows === 1
+            ? `Making an analysis proxy for clip ${i + 1} of ${metadata.length}`
+            : `Making an analysis proxy for clip ${i + 1} of ${metadata.length} (part ${part + 1} of ${windows})`,
+        );
         try {
           const proxyStart = performance.now();
-          await ffmpegTracked(vm, [
-            ...ffFlags, "-ss", startSec.toFixed(6), "-threads", "0", ...inputFlags, "-i", paths.get(clip.id)!,
-            "-t", durationSec.toFixed(6), "-map", "0:v:0", "-map", "0:a:0?",
-            "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-filter_threads", "1",
-            "-vf", "tpad=stop=1:stop_mode=clone,fps=8:eof_action=pass,scale=360:480:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,setsar=1",
-            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads", "2",
-            "-b:v", "200k", "-maxrate", "200k", "-bufsize", "200k", "-c:a", "aac", "-b:a", "32k",
-            "-ac", "1", "-ar", "24000", "-movflags", "+faststart", out,
-          ], durationSec, onEncoded && (fraction => onEncoded(fraction * durationSec)));
+          await ffmpegTracked(
+            vm,
+            [
+              ...ffFlags,
+              "-ss",
+              startSec.toFixed(6),
+              "-threads",
+              "0",
+              ...inputFlags,
+              "-i",
+              paths.get(clip.id)!,
+              "-t",
+              durationSec.toFixed(6),
+              "-map",
+              "0:v:0",
+              "-map",
+              "0:a:0?",
+              "-sn",
+              "-dn",
+              "-map_metadata",
+              "-1",
+              "-map_chapters",
+              "-1",
+              "-filter_threads",
+              "1",
+              "-vf",
+              "tpad=stop=1:stop_mode=clone,fps=8:eof_action=pass,scale=360:480:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,setsar=1",
+              "-c:v",
+              "libx264",
+              "-preset",
+              "ultrafast",
+              "-pix_fmt",
+              "yuv420p",
+              "-threads",
+              "2",
+              "-b:v",
+              "200k",
+              "-maxrate",
+              "200k",
+              "-bufsize",
+              "200k",
+              "-c:a",
+              "aac",
+              "-b:a",
+              "32k",
+              "-ac",
+              "1",
+              "-ar",
+              "24000",
+              "-movflags",
+              "+faststart",
+              out,
+            ],
+            durationSec,
+            onEncoded && (fraction => onEncoded(fraction * durationSec)),
+          );
           const video = await vm.read(out);
           await vm.run("rm", ["--", out]);
           log("proxy-encoded", performance.now() - proxyStart, { clip: i + 1, part: part + 1, parts: windows, bytes: video.length });
@@ -616,8 +786,11 @@ async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promi
   const worker = async () => {
     while (!failure && next < items.length) {
       const item = items[next++];
-      try { await task(item); }
-      catch (cause) { failure ??= { cause }; }
+      try {
+        await task(item);
+      } catch (cause) {
+        failure ??= { cause };
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
@@ -626,7 +799,15 @@ async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promi
 
 const CUT_FILE = "cut.mp4";
 
-async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress, log = noStageLog, soundtrack?: Soundtrack): Promise<RenderedReel> {
+async function renderStage(
+  vm: MediaVM,
+  { metadata, paths }: Staged,
+  workDir: string,
+  plan: ReelPlan,
+  progress = noProgress,
+  log = noStageLog,
+  soundtrack?: Soundtrack,
+): Promise<RenderedReel> {
   const validated = validatePlan(plan, metadata);
   // Frame counts come from the running timeline position, so each shot ends on
   // the right frame of the whole reel. Compute them all before cutting in parallel.
@@ -646,13 +827,15 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
   const totalFrames = timelineFrames;
   const framesDone = new Map<number, number>();
   let step = `Cutting ${total} shot${total === 1 ? "" : "s"}`;
-  const cutPercent = () => 5 + 90 * [...framesDone.values()].reduce((a, b) => a + b, 0) / totalFrames;
+  const cutPercent = () => 5 + (90 * [...framesDone.values()].reduce((a, b) => a + b, 0)) / totalFrames;
   progress(step, cutPercent());
   await runLimited(shots, RENDER_CONCURRENCY, async ({ i, segment, frames, file }) => {
     const filter = [
       "scale=720:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
-      "pad=720:1280:(ow-iw)/2:(oh-ih)/2:color=0x181818", "setsar=1",
-      "tpad=stop=1:stop_mode=clone", "fps=30:eof_action=pass",
+      "pad=720:1280:(ow-iw)/2:(oh-ih)/2:color=0x181818",
+      "setsar=1",
+      "tpad=stop=1:stop_mode=clone",
+      "fps=30:eof_action=pass",
       "tpad=stop_mode=clone:stop_duration=0.15",
     ];
     const text = segment.overlay.trim().replace(/[\r\n\t]/g, " ");
@@ -660,25 +843,82 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
       const overlayFile = `${workDir}/overlay-${i}.txt`;
       await vm.write(overlayFile, Buffer.from(text, "utf8"));
       // No model text is interpolated into a command or interpreted as drawtext directives.
-      filter.push(`drawtext=fontfile=${OVERLAY_FONT}:textfile=${overlayFile}:expansion=none:fontsize=${Math.min(32, Math.floor(625 / Math.max(1, text.length * 0.95)))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=h*0.78`);
+      filter.push(
+        `drawtext=fontfile=${OVERLAY_FONT}:textfile=${overlayFile}:expansion=none:fontsize=${Math.min(32, Math.floor(625 / Math.max(1, text.length * 0.95)))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=h*0.78`,
+      );
     }
     const cutStart = performance.now();
-    await ffmpegTracked(vm, [
-      ...ffFlags, "-ss", segment.startSec.toFixed(3), "-threads", "0", ...inputFlags, "-i", paths.get(segment.clipId)!,
-      "-frames:v", String(frames), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-      "-filter_threads", "1", "-vf", filter.join(","), "-c:v", "libx264", "-threads", "2",
-      "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", `${workDir}/${file}`,
-    ], frames / 30, fraction => { framesDone.set(i, fraction * frames); progress(step, cutPercent()); });
+    await ffmpegTracked(
+      vm,
+      [
+        ...ffFlags,
+        "-ss",
+        segment.startSec.toFixed(3),
+        "-threads",
+        "0",
+        ...inputFlags,
+        "-i",
+        paths.get(segment.clipId)!,
+        "-frames:v",
+        String(frames),
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-filter_threads",
+        "1",
+        "-vf",
+        filter.join(","),
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        `${workDir}/${file}`,
+      ],
+      frames / 30,
+      fraction => {
+        framesDone.set(i, fraction * frames);
+        progress(step, cutPercent());
+      },
+    );
     log("shot-cut", performance.now() - cutStart, { shot: i + 1, shots: total, frames });
     cut++;
-    if (cut < total) progress(step = `Cut ${cut} of ${total} shots`, cutPercent());
+    if (cut < total) progress((step = `Cut ${cut} of ${total} shots`), cutPercent());
   });
   progress("Joining shots into the final MP4", cutPercent());
   // Entries resolve relative to the list file, inside the work directory.
   await vm.write(`${workDir}/concat.txt`, Buffer.from(shots.map(({ file }) => `file '${file}'\n`).join("")));
-  await timed(log, "join", () =>
-    vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/${CUT_FILE}`]),
-    () => ({ shots: total }));
+  await timed(
+    log,
+    "join",
+    () =>
+      vm.run("ffmpeg", [
+        ...ffFlags,
+        "-f",
+        "concat",
+        "-safe",
+        "1",
+        "-i",
+        `${workDir}/concat.txt`,
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+        `${workDir}/${CUT_FILE}`,
+      ]),
+    () => ({ shots: total }),
+  );
   if (!soundtrack) return { video: await vm.read(`${workDir}/${CUT_FILE}`) };
   progress("Adding the soundtrack", 96);
   await timed(log, "music", () => mixSoundtrack(vm, workDir, CUT_FILE, "reel.mp4", timelineFrames / 30, soundtrack));
@@ -697,12 +937,37 @@ async function mixSoundtrack(vm: MediaVM, workDir: string, video: string, output
   const fade = Math.min(MUSIC_FADE_OUT_SEC, durationSec / 4);
   const startSec = Math.max(0, soundtrack.startSec ?? 0);
   await vm.run("ffmpeg", [
-    ...ffFlags, "-i", `${workDir}/${video}`,
-    "-stream_loop", "-1", ...(startSec > 0 ? ["-ss", startSec.toFixed(3)] : []), "-i", audio,
-    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-    "-af", `afade=t=in:st=0:d=0.05,afade=t=out:st=${(durationSec - fade).toFixed(3)}:d=${fade.toFixed(3)}`,
-    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-    "-t", durationSec.toFixed(3), "-map_metadata", "-1", "-movflags", "+faststart", `${workDir}/${output}`,
+    ...ffFlags,
+    "-i",
+    `${workDir}/${video}`,
+    "-stream_loop",
+    "-1",
+    ...(startSec > 0 ? ["-ss", startSec.toFixed(3)] : []),
+    "-i",
+    audio,
+    "-map",
+    "0:v:0",
+    "-map",
+    "1:a:0",
+    "-c:v",
+    "copy",
+    "-af",
+    `afade=t=in:st=0:d=0.05,afade=t=out:st=${(durationSec - fade).toFixed(3)}:d=${fade.toFixed(3)}`,
+    "-c:a",
+    "aac",
+    "-b:a",
+    "192k",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    "-t",
+    durationSec.toFixed(3),
+    "-map_metadata",
+    "-1",
+    "-movflags",
+    "+faststart",
+    `${workDir}/${output}`,
   ]);
 }
 
@@ -713,14 +978,25 @@ const STALE_WORK_MINUTES = 120;
  * Runs one operation in its own work directory, so operations sharing a warm
  * VM never touch each other's files. Staged originals live outside it.
  */
-async function withMedia<T>(mode: Mode, workspace: string | undefined, log: StageLog,
-  fn: (vm: MediaVM, workDir: string) => Promise<T>): Promise<T> {
-  const vm = await timed(log, "sandbox-ready", () => openMediaVM(mode, workspace), vm => ({ kind: vm.kind }));
+async function withMedia<T>(
+  mode: Mode,
+  workspace: string | undefined,
+  log: StageLog,
+  fn: (vm: MediaVM, workDir: string) => Promise<T>,
+): Promise<T> {
+  const vm = await timed(
+    log,
+    "sandbox-ready",
+    () => openMediaVM(mode, workspace),
+    vm => ({ kind: vm.kind }),
+  );
   const workDir = `work-${randomUUID()}`;
   try {
     // A persistent disk keeps whatever an interrupted operation left behind.
     if (workspace) {
-      await vm.run("find", [".", "-maxdepth", "1", "-name", "work-*", "-mmin", `+${STALE_WORK_MINUTES}`, "-exec", "rm", "-rf", "--", "{}", "+"]).catch(() => undefined);
+      await vm
+        .run("find", [".", "-maxdepth", "1", "-name", "work-*", "-mmin", `+${STALE_WORK_MINUTES}`, "-exec", "rm", "-rf", "--", "{}", "+"])
+        .catch(() => undefined);
     }
     await vm.run("mkdir", ["-p", SOURCES_DIR, workDir]);
     return await fn(vm, workDir);
@@ -735,21 +1011,29 @@ async function withMedia<T>(mode: Mode, workspace: string | undefined, log: Stag
  * analysis proxies on demand (long clips are split into windows lazily).
  */
 export async function analyzeSources<T>(
-  clips: MediaSource[], load: LoadSource, analyze: (prepared: PreparedClip[]) => Promise<T>,
-  mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog }: MediaOptions = {},
+  clips: MediaSource[],
+  load: LoadSource,
+  analyze: (prepared: PreparedClip[]) => Promise<T>,
+  mode: Mode = "sandbox",
+  { progress = noProgress, workspace, direct, log = noStageLog }: MediaOptions = {},
 ): Promise<T> {
   progress("Starting the video processor");
   return withMedia(mode, workspace, log, async (vm, workDir) =>
-    analyze(prepareAnalysis(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, progress, log)));
+    analyze(prepareAnalysis(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, progress, log)),
+  );
 }
 
 export async function renderReel(
-  clips: MediaSource[], plan: ReelPlan, load: LoadSource,
-  mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog, soundtrack }: MediaOptions & { soundtrack?: Soundtrack } = {},
+  clips: MediaSource[],
+  plan: ReelPlan,
+  load: LoadSource,
+  mode: Mode = "sandbox",
+  { progress = noProgress, workspace, direct, log = noStageLog, soundtrack }: MediaOptions & { soundtrack?: Soundtrack } = {},
 ): Promise<RenderedReel> {
   progress("Starting the video processor");
   return withMedia(mode, workspace, log, async (vm, workDir) =>
-    renderStage(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, plan, progress, log, soundtrack));
+    renderStage(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, plan, progress, log, soundtrack),
+  );
 }
 
 /**
@@ -757,13 +1041,28 @@ export async function renderReel(
  * nothing is staged or re-encoded, so it takes seconds.
  */
 export async function mixReel(
-  cut: Buffer, soundtrack: Soundtrack,
-  mode: Mode = "sandbox", { progress = noProgress, workspace, log = noStageLog }: Pick<MediaOptions, "progress" | "workspace" | "log"> = {},
+  cut: Buffer,
+  soundtrack: Soundtrack,
+  mode: Mode = "sandbox",
+  { progress = noProgress, workspace, log = noStageLog }: Pick<MediaOptions, "progress" | "workspace" | "log"> = {},
 ): Promise<Buffer> {
   progress("Starting the video processor");
   return withMedia(mode, workspace, log, async (vm, workDir) => {
     await vm.write(`${workDir}/${CUT_FILE}`, cut);
-    const durationSec = parseNumber((await vm.run("ffprobe", ["-v", "error", ...inputFlags, "-show_entries", "format=duration", "-of", "csv=p=0", `${workDir}/${CUT_FILE}`])).trim());
+    const durationSec = parseNumber(
+      (
+        await vm.run("ffprobe", [
+          "-v",
+          "error",
+          ...inputFlags,
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "csv=p=0",
+          `${workDir}/${CUT_FILE}`,
+        ])
+      ).trim(),
+    );
     if (!durationSec) throw new Error("The stored cut could not be read.");
     progress("Adding the soundtrack", 60);
     await timed(log, "music", () => mixSoundtrack(vm, workDir, CUT_FILE, "reel.mp4", durationSec, soundtrack), { reused: true });
