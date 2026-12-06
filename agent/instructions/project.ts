@@ -4,11 +4,11 @@ import { projectContext } from "../../lib/studio/context";
 import { loadProject } from "../../lib/studio/project";
 import { projectIdOf } from "../../lib/studio/session";
 
-const STUDIO_TOOLS = new Set(["analyze_footage", "render_edit"]);
+const STUDIO_TOOLS = new Set(["analyze_footage", "render_edit", "offer_music"]);
 
 /**
  * The project's current clips, saved analysis, and recent renders, read from
- * storage. Refreshed each turn and after each finished analysis or render.
+ * storage. Refreshed each turn and after each finished analysis, music pick or render.
  */
 export default defineDynamic(async (ctx) => {
   const projectId = projectIdOf(ctx.session.auth);

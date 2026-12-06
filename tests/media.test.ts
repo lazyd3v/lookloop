@@ -208,3 +208,40 @@ test("FFmpeg reports live progress for analysis proxies and shot cuts", async ()
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("FFmpeg mixes a chosen soundtrack under the cut, looped and trimmed to the reel", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lookloop-music-"));
+  try {
+    const clip = { id: "a", name: "a.mp4", pathname: join(dir, "a.mp4") };
+    // Source audio must not reach the render; only the soundtrack does.
+    await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30", "-f", "lavfi", "-i", "sine=frequency=300",
+      "-t", "6", "-c:v", "libx264", "-threads", "1", clip.pathname]);
+    const track = join(dir, "track.mp3");
+    // Shorter than the reel once its first second is skipped, so it has to loop.
+    await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100", "-t", "3", "-c:a", "libmp3lame", track]);
+    const video = await renderReel([clip], {
+      title: "Music", summary: "Three shots.", decisions: ["Test."], caption: "",
+      segments: [0, 2, 4].map(startSec => ({ clipId: "a", startSec, endSec: startSec + 1.5, overlay: "", reason: "Test." })),
+    }, async () => createReadStream(clip.pathname), "local", { soundtrack: { data: await readFile(track), extension: "mp3", startSec: 1 } });
+    const output = join(dir, "reel.mp4");
+    await writeFile(output, video);
+    const info = JSON.parse((await exec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,codec_name,duration,channels",
+      "-of", "json", output])).stdout) as { streams: { codec_type: string; codec_name: string; duration: string; channels?: number }[] };
+    const audio = info.streams.filter(s => s.codec_type === "audio");
+    const videoStream = info.streams.find(s => s.codec_type === "video")!;
+    assert.equal(audio.length, 1);
+    assert.equal(audio[0].codec_name, "aac");
+    assert.equal(audio[0].channels, 2);
+    assert.ok(Math.abs(Number(videoStream.duration) - 4.5) < 0.05, `video ${videoStream.duration}`);
+    assert.ok(Math.abs(Number(audio[0].duration) - 4.5) < 0.1, `audio ${audio[0].duration}`);
+    // The soundtrack (880 Hz) plays through the middle of the reel, after the 2 s track loops.
+    const middle = await exec("ffmpeg", ["-v", "info", "-ss", "2.5", "-t", "0.5", "-i", output, "-map", "0:a", "-af", "volumedetect", "-f", "null", "-"]);
+    const meanDb = Number(/mean_volume: (-?[\d.]+) dB/.exec(middle.stderr)?.[1]);
+    assert.ok(meanDb > -30, `audible in the middle (${meanDb} dB)`);
+    // ...and fades out at the end.
+    const end = await exec("ffmpeg", ["-v", "info", "-ss", "4.35", "-i", output, "-map", "0:a", "-af", "volumedetect", "-f", "null", "-"]);
+    assert.ok(Number(/mean_volume: (-?[\d.]+) dB/.exec(end.stderr)?.[1]) < meanDb - 6, "fades out");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

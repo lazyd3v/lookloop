@@ -8,7 +8,9 @@ A private studio for editing vertical videos by chatting with an AI editor. Sign
 - **Agent: [eve](https://eve.dev).** The agent lives in `agent/`: `agent.ts` (`openai/gpt-6-luna` through AI Gateway, high reasoning effort with detailed reasoning summaries, no built-in shell or file tools), `instructions.md`, and `instructions/project.ts`, which adds the project's clips, saved analysis and recent renders from storage before each model call. It has two tools in `agent/tools/` (logic in `lib/studio/tools.ts`):
   - `analyze_footage` loads the clips into an FFmpeg sandbox, makes small proxies, and has Gemini log shot types, moments, usable and avoid windows, and audio.
   - `render_edit` validates a cut plan against that analysis and renders a 720×1280 H.264 MP4 from the original files, cutting up to four shots at once.
-  Both are async-generator tools: each progress step ("Cutting shot 3 of 5") streams to the chat as the call's label.
+  - `find_music` searches Epidemic Sound (today's "Now Trending" and "Viral Reels" collections plus catalog matches). It's free and downloads nothing.
+  - `offer_music` is an eve workflow tool. It offers three tracks as a picker in the chat, with HLS previews and a "No music" option, and pauses durably on `ctx.ask` until the creator answers. It then downloads only the chosen track, stores it once at `music/<trackId>.mp3`, and saves it as the project's soundtrack. `render_edit` mixes it under the cut: looped if short, faded out at the end, trimmed to the reel.
+  The analysis and render tools are async generators: each progress step ("Cutting shot 3 of 5") streams to the chat as the call's label.
 - **Chat: eve's web integration.** `withEve` in `next.config.ts` mounts the agent at `/eve/v1`. The chat panel uses `useEveAgent` from `eve/react` and renders eve's message parts: reasoning as a collapsible "Thinking" block, each tool call as a live task row, then the reply. eve keeps each conversation as a durable server-side session; the browser stores only the session id per project and replays the conversation on load. No chat database is needed.
 - **Auth.** `agent/channels/eve.ts` admits browser requests that carry LookLoop's signed access cookie and an `x-lookloop-project` header. The project id becomes a caller attribute that the tools and instructions read, and a session stays bound to the project it started with.
 - **Storage.** Uploads go straight to **private Vercel Blob** (`/api/uploads`). Before sending a message with clips, the chat attaches them with `POST /api/projects/<id>/clips`, which checks each handle against storage. Project state (clips, analysis, renders) is stored at `projects/<id>.json`. Renders are stored at `reels/<id>.mp4` and stream with range support.
@@ -29,6 +31,8 @@ LOOKLOOP_TEST_LARGE=1 node --import tsx --test tests/large-media.test.ts
 ```
 
 Production requires a Vercel project with a private Blob store (`BLOB_READ_WRITE_TOKEN`), available Sandbox and AI Gateway quota via Vercel identity, and a strong server-only `LOOKLOOP_PASSWORD`. Never check those values into Git. Production does not allow synthetic mode.
+
+Music needs `EPIDEMIC_SOUND_API_KEY`, a server-only Epidemic Sound partner API key. Search, collections and metadata are free. A preview is free on paid plans and costs 100 credits on the Free plan; it is requested only when the creator presses play. Each download call costs 1,000 credits, so a track is downloaded only after the creator picks it, and never again once it is stored. Downloads of reels with music are reported to Epidemic Sound as `LOCAL` exports.
 
 Set `LOOKLOOP_FFMPEG_SNAPSHOT` to a snapshot in the same project with `ffmpeg`, `ffprobe`, and `fonts-dejavu-core` installed. This removes package downloads from normal processing. If no snapshot is configured or it has expired, setup uses time-limited official Ubuntu HTTPS repositories. Media sandboxes start with no network access.
 

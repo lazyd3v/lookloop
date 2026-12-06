@@ -9,5 +9,5 @@ export async function GET(req: NextRequest, context: { params: Promise<{ project
   if (!validJobId(projectId)) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
   const project = await loadProject(projectId);
   const headers = { 'Cache-Control': 'no-store' };
-  return NextResponse.json(project ? publicProject(project) : { id: projectId, clips: [], renders: [] }, { headers });
+  return NextResponse.json(project ? publicProject(project) : { id: projectId, clips: [], renders: [], musicCandidates: {}, soundtrack: null }, { headers });
 }

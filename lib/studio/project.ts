@@ -27,6 +27,27 @@ const segmentSchema = z.object({
   reason: z.string(),
 });
 
+const trackSchema = z.object({
+  trackId: uuid,
+  title: z.string(),
+  artist: z.string(),
+  bpm: z.number().optional(),
+  lengthSec: z.number().optional(),
+  moods: z.array(z.string()).default([]),
+  genres: z.array(z.string()).default([]),
+  hasVocals: z.boolean().optional(),
+  explicit: z.boolean().optional(),
+  coverUrl: z.string().url().optional(),
+});
+
+/** A track the editor offered the creator, with its one-line reason. */
+const candidateSchema = trackSchema.extend({ why: z.string(), offeredAt: z.number() });
+export type MusicCandidate = z.infer<typeof candidateSchema>;
+
+/** The track the creator picked. Its MP3 is stored once at `musicPath(trackId)`. */
+const soundtrackSchema = trackSchema.extend({ chosenAt: z.number() });
+export type Soundtrack = z.infer<typeof soundtrackSchema>;
+
 export const renderSchema = z.object({
   id: uuid,
   title: z.string(),
@@ -36,6 +57,7 @@ export const renderSchema = z.object({
   segments: z.array(segmentSchema),
   durationSec: z.number(),
   createdAt: z.number(),
+  music: z.object({ trackId: uuid, title: z.string(), artist: z.string(), startSec: z.number() }).optional(),
 });
 export type ProjectRender = z.infer<typeof renderSchema>;
 
@@ -47,12 +69,16 @@ const projectSchema = z.object({
   // Written only by the analysis tool from validated model output.
   analysis: z.record(z.string(), z.custom<ClipAnalysis & { name: string; model: string }>(value => typeof value === "object" && value !== null)),
   renders: z.array(renderSchema).max(100),
+  // Every track offered so far, keyed by track id, so old pickers in the chat still show their tracks.
+  musicCandidates: z.record(z.string(), candidateSchema).default({}),
+  // undefined: not decided yet; null: the creator chose no music.
+  soundtrack: soundtrackSchema.nullable().optional(),
 });
 export type Project = z.infer<typeof projectSchema>;
 
 export function emptyProject(id: string): Project {
   const now = Date.now();
-  return { id, createdAt: now, updatedAt: now, clips: [], analysis: {}, renders: [] };
+  return { id, createdAt: now, updatedAt: now, clips: [], analysis: {}, renders: [], musicCandidates: {} };
 }
 
 export async function loadProject(id: string): Promise<Project | null> {
@@ -112,8 +138,10 @@ export function publicProject(project: Project) {
     renders: project.renders.map(render => ({
       ...render,
       videoUrl: `/api/reels/${render.id}/video`,
-      downloadUrl: `/api/reels/${render.id}/video?download=1`,
+      downloadUrl: `/api/reels/${render.id}/video?download=1&project=${project.id}`,
     })),
+    musicCandidates: project.musicCandidates,
+    soundtrack: project.soundtrack ?? null,
   };
 }
 export type PublicProject = ReturnType<typeof publicProject>;

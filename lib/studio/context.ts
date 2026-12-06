@@ -10,8 +10,10 @@ export function projectContext(project: Project | null) {
       analyzed: Boolean(project.analysis[clip.id]),
       durationSec: project.analysis[clip.id]?.durationSec,
     })),
+    soundtrack: project.soundtrack === undefined ? "not chosen yet" : project.soundtrack === null ? "creator chose no music"
+      : (({ trackId, title, artist, bpm, lengthSec, moods }) => ({ trackId, title, artist, bpm, lengthSec, moods }))(project.soundtrack),
     renders: project.renders.slice(-5).map(render => ({
-      renderId: render.id, title: render.title, durationSec: render.durationSec,
+      renderId: render.id, title: render.title, durationSec: render.durationSec, music: render.music?.title ?? null,
       segments: render.segments.map(({ clipId, startSec, endSec }) => ({ clipId, startSec, endSec })),
     })),
   };

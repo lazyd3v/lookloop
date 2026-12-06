@@ -70,6 +70,21 @@ export type MediaOptions = {
   log?: StageLog;
 };
 
+/**
+ * A licensed music track to lay under a render. `data` is the audio file
+ * itself (MP3 or AAC/M4A, a few MB); it is written into the work directory,
+ * so the VM needs no network access for it.
+ */
+export type Soundtrack = {
+  data: Buffer;
+  extension: "mp3" | "m4a" | "aac";
+  /** Where in the track the reel starts, in seconds. */
+  startSec?: number;
+};
+
+/** Fade-out at the end of the reel, so the music doesn't stop mid-note. */
+const MUSIC_FADE_OUT_SEC = 1.2;
+
 export class UnreadableClipError extends Error {
   constructor(name: string) {
     super(`“${name.replace(/[“”]/g, '"')}” couldn’t be read. Try re-exporting it as an H.264 MP4.`);
@@ -582,7 +597,7 @@ async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promi
   if (failure) throw failure.cause;
 }
 
-async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress, log = noStageLog): Promise<Buffer> {
+async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress, log = noStageLog, soundtrack?: Soundtrack): Promise<Buffer> {
   const validated = validatePlan(plan, metadata);
   // Frame counts come from the running timeline position, so each shot ends on
   // the right frame of the whole reel. Compute them all before cutting in parallel.
@@ -632,10 +647,35 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
   progress("Joining shots into the final MP4", cutPercent());
   // Entries resolve relative to the list file, inside the work directory.
   await vm.write(`${workDir}/concat.txt`, Buffer.from(shots.map(({ file }) => `file '${file}'\n`).join("")));
-  return timed(log, "join", async () => {
-    await vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/reel.mp4`]);
-    return vm.read(`${workDir}/reel.mp4`);
-  }, video => ({ shots: total, bytes: video.length }));
+  const joined = soundtrack ? "silent.mp4" : "reel.mp4";
+  await timed(log, "join", () =>
+    vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/${joined}`]),
+    () => ({ shots: total }));
+  if (soundtrack) {
+    progress("Adding the soundtrack", 96);
+    await timed(log, "music", () => mixSoundtrack(vm, workDir, joined, "reel.mp4", timelineFrames / 30, soundtrack));
+  }
+  return vm.read(`${workDir}/reel.mp4`);
+}
+
+/**
+ * Lays `soundtrack` under the joined video, without re-encoding the video.
+ * The track starts at its `startSec`, loops if it is shorter than the reel,
+ * fades out over the last second or so, and is cut exactly at the reel's end.
+ */
+async function mixSoundtrack(vm: MediaVM, workDir: string, video: string, output: string, durationSec: number, soundtrack: Soundtrack) {
+  const audio = `${workDir}/music.${soundtrack.extension}`;
+  await vm.write(audio, soundtrack.data);
+  const fade = Math.min(MUSIC_FADE_OUT_SEC, durationSec / 4);
+  const startSec = Math.max(0, soundtrack.startSec ?? 0);
+  await vm.run("ffmpeg", [
+    ...ffFlags, "-i", `${workDir}/${video}`,
+    "-stream_loop", "-1", ...(startSec > 0 ? ["-ss", startSec.toFixed(3)] : []), "-i", audio,
+    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+    "-af", `afade=t=in:st=0:d=0.05,afade=t=out:st=${(durationSec - fade).toFixed(3)}:d=${fade.toFixed(3)}`,
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+    "-t", durationSec.toFixed(3), "-map_metadata", "-1", "-movflags", "+faststart", `${workDir}/${output}`,
+  ]);
 }
 
 /**
@@ -670,11 +710,11 @@ export async function analyzeSources<T>(
 
 export async function renderReel(
   clips: MediaSource[], plan: ReelPlan, load: LoadSource,
-  mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog }: MediaOptions = {},
+  mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog, soundtrack }: MediaOptions & { soundtrack?: Soundtrack } = {},
 ): Promise<Buffer> {
   progress("Starting the video processor");
   return withMedia(mode, workspace, log, async (vm, workDir) =>
-    renderStage(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, plan, progress, log));
+    renderStage(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, plan, progress, log, soundtrack));
 }
 
 // Keep media in a single short-lived sandbox instead of retransferring it between phases.

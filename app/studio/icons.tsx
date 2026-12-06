@@ -12,6 +12,7 @@ const paths = {
   chevron: <path d="m9 6 6 6-6 6" />,
   lock: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
   play: <path d="M8 5.5v13l11-6.5-11-6.5Z" />,
+  music: <><path d="M9 18V5l11-2v13" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></>,
 } as const;
 
 export type IconName = keyof typeof paths;

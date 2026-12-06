@@ -71,6 +71,7 @@ export function Studio() {
   return <div className="studio">
     <PreviewPanel project={project} selection={selection} onSelect={setSelection} freshRenderId={freshRenderId} />
     <ChatPanel key={projectId} projectId={projectId} title={project?.renders.at(-1)?.title}
+      musicCandidates={project?.musicCandidates ?? {}}
       onActivity={() => void refresh()} onNewProject={newProject} />
   </div>;
 }

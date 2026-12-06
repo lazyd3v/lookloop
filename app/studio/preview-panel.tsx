@@ -33,6 +33,7 @@ function RenderDetails({ render, clips }: { render: Render; clips: Clip[] }) {
           <p>{segment.reason}</p></div>
       </li>)}
     </ol>
+    {render.music && <p className="caption"><span className="muted">Music</span> {render.music.title} — {render.music.artist} <span className="muted">· Epidemic Sound</span></p>}
     {render.caption && <p className="caption"><span className="muted">Caption</span> {render.caption}</p>}
   </div>;
 }

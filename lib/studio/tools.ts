@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { z } from "zod";
-import { analyzeSources, renderReel, type DirectSource, type MediaMode, type PreparedClip } from "../pipeline/media";
+import { analyzeSources, renderReel, type DirectSource, type MediaMode, type PreparedClip, type Soundtrack } from "../pipeline/media";
+import { ensureStoredTrack, readStoredTrack } from "../music/soundtrack";
 import { validatePlan, type ClipMetadata, type SourceClip } from "../pipeline/plan";
 import { analyzeVisuals, resolveAnalysisModel, type ClipAnalysis } from "../pipeline/vision";
 import { reelPath } from "../server/media-paths";
@@ -144,6 +145,8 @@ export const renderInput = z.object({
   segments: z.array(segmentInput).min(1).max(30).describe("Shots in playback order."),
   caption: z.string().max(250).optional().describe("Optional social caption."),
   decisions: z.array(z.string().min(1).max(180)).max(5).optional().describe("Optional key editing decisions."),
+  music: z.boolean().optional().describe("Mix the project's chosen soundtrack under the cut. Default true when one is chosen."),
+  musicStartSec: z.number().min(0).optional().describe("Where in the soundtrack the reel starts, in track seconds, e.g. to skip a slow intro. Default 0."),
 });
 
 export const analyzeInput = z.object({
@@ -198,7 +201,8 @@ export const renderDescription =
   `Cut and render a vertical 9:16 (720×1280) MP4 from analyzed clips and show it in the user's preview panel. ` +
   `Every shot must sit entirely inside one usable window ` +
   `of its clip, must not overlap an avoid window, and must not reuse overlapping footage from the same clip. ` +
-  `The render is silent (source audio is not kept). Takes a minute or more. If it fails validation, fix the plan and call it again.`;
+  `Source audio is not kept. If the creator picked a soundtrack with offer_music, it is mixed under the cut (looped if short, faded out at the end); ` +
+  `otherwise the render is silent. Takes a minute or more. If it fails validation, fix the plan and call it again.`;
 
 export async function* renderEdit(projectId: string, input: z.infer<typeof renderInput>, abortSignal?: AbortSignal) {
   const project = await requireProject(projectId);
@@ -222,9 +226,27 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   const started = performance.now();
   const renderId = randomUUID();
   const durationSec = Math.round(plan.segments.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
+  const chosen = input.music === false ? null : project.soundtrack ?? null;
+  if (input.music === true && !chosen) throw new Error("No soundtrack is chosen yet. Use find_music and offer_music first, or render without music.");
+  const musicStartSec = chosen ? Math.max(0, input.musicStartSec ?? 0) : 0;
+  if (chosen?.lengthSec && musicStartSec > chosen.lengthSec - 3) {
+    throw new Error(`musicStartSec must be below ${Math.max(0, chosen.lengthSec - 3)} s; the track is ${chosen.lengthSec} s long.`);
+  }
   yield* withProgress(async report => {
     abortSignal?.throwIfAborted();
-    const bytes = await renderReel(used, plan, loadSource, mode, { progress: report, workspace: projectId, direct, log });
+    let soundtrack: Soundtrack | undefined;
+    if (chosen) {
+      report("Loading the soundtrack", 1);
+      let data = await readStoredTrack(chosen.trackId);
+      if (!data) {
+        // Only if the stored copy was deleted: a new (paid) download.
+        await ensureStoredTrack(chosen.trackId);
+        data = await readStoredTrack(chosen.trackId);
+      }
+      if (!data) throw new Error(`The soundtrack “${chosen.title}” could not be loaded. Offer music again or render without it.`);
+      soundtrack = { data, extension: "mp3", startSec: musicStartSec };
+    }
+    const bytes = await renderReel(used, plan, loadSource, mode, { progress: report, workspace: projectId, direct, log, soundtrack });
     report("Saving the render", 98);
     await timed(log, "save", () => writeObject(reelPath(renderId), bytes, "video/mp4"), { bytes: bytes.length });
   });
@@ -233,11 +255,13 @@ export async function* renderEdit(projectId: string, input: z.infer<typeof rende
   fresh.renders.push({
     id: renderId, title: plan.title, summary: plan.summary, caption: plan.caption,
     decisions: plan.decisions, segments: plan.segments, durationSec, createdAt: Date.now(),
+    ...(chosen && { music: { trackId: chosen.trackId, title: chosen.title, artist: chosen.artist, startSec: musicStartSec } }),
   });
   await saveProject(fresh);
   yield {
     status: "done" as const,
     renderId, durationSec, shots: plan.segments.length,
+    music: chosen ? `${chosen.title} — ${chosen.artist}` : "none",
     note: "The render is now playing in the user's preview panel.",
   };
 }

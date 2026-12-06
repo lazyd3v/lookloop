@@ -1,0 +1,147 @@
+"use client";
+
+import type { EveToolPart } from "eve/react";
+import { useEffect, useRef, useState } from "react";
+import type { MusicCandidate } from "@/lib/studio/project";
+import { Icon } from "./icons";
+
+export type Interaction = NonNullable<EveToolPart["interaction"]>;
+type HlsPlayer = { destroy: () => void };
+
+/**
+ * One shared preview player: Safari plays HLS natively, other browsers use
+ * hls.js, loaded on first play. Preview links come from the server, which
+ * fetches them from Epidemic Sound only when a preview is first played.
+ */
+function usePreview(projectId: string) {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const hls = useRef<HlsPlayer | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  function stop() {
+    hls.current?.destroy();
+    hls.current = null;
+    audio.current?.pause();
+    audio.current?.removeAttribute("src");
+    setPlaying(null);
+  }
+  useEffect(() => stop, []);
+
+  async function toggle(trackId: string) {
+    if (playing === trackId) return stop();
+    stop();
+    setError("");
+    setLoading(trackId);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/music/${trackId}/preview`, { cache: "no-store" });
+      const body = await response.json().catch(() => ({})) as { url?: string; error?: string };
+      if (!response.ok || !body.url) throw new Error(body.error ?? "The preview is unavailable.");
+      const element = audio.current ??= new Audio();
+      element.onended = () => setPlaying(null);
+      if (element.canPlayType("application/vnd.apple.mpegurl")) {
+        element.src = body.url;
+      } else {
+        const { default: Hls } = await import("hls.js");
+        if (!Hls.isSupported()) throw new Error("This browser can't play previews.");
+        const player = new Hls();
+        player.loadSource(body.url);
+        player.attachMedia(element);
+        hls.current = player;
+      }
+      await element.play();
+      setPlaying(trackId);
+    } catch (cause) {
+      stop();
+      setError(cause instanceof Error ? cause.message : "The preview is unavailable.");
+    } finally {
+      setLoading(null);
+    }
+  }
+  return { playing, loading, error, toggle, stop };
+}
+
+/** The soundtrack question from `offer_music`: three tracks with previews, or no music. */
+export function MusicPicker({ interaction, candidates, projectId, disabled, onAnswer }: {
+  interaction: Interaction;
+  candidates: Record<string, MusicCandidate>;
+  projectId: string;
+  disabled: boolean;
+  onAnswer: (optionId: string) => Promise<void>;
+}) {
+  const preview = usePreview(projectId);
+  const [submitting, setSubmitting] = useState<string | null>(null);
+  const options = interaction.request.options ?? [];
+  const tracks = options.filter(option => option.id !== "none");
+  const open = interaction.status === "open";
+  const picked = interaction.answer?.optionId;
+  const waiting = open && picked !== undefined;
+
+  async function choose(optionId: string) {
+    preview.stop();
+    setSubmitting(optionId);
+    try { await onAnswer(optionId); } finally { setSubmitting(null); }
+  }
+
+  if (!open) {
+    const track = picked ? candidates[picked] : undefined;
+    const text = interaction.outcome === "accepted"
+      ? picked === "none" ? "No music" : track ? `${track.title} — ${track.artist}` : picked ? options.find(o => o.id === picked)?.label ?? "Soundtrack chosen" : "Answered in chat"
+      : "No soundtrack picked";
+    return <div className="music-summary">
+      <Icon name="music" size={15} />
+      <span>Soundtrack: <strong>{text}</strong></span>
+    </div>;
+  }
+
+  return <section className="music-picker" aria-label="Pick a soundtrack">
+    <header>
+      <strong>{interaction.request.title ?? "Pick a soundtrack"}</strong>
+      <p>{interaction.request.prompt}</p>
+    </header>
+    <ul>{tracks.map(option => {
+      const track = candidates[option.id];
+      const isPlaying = preview.playing === option.id;
+      const isLoading = preview.loading === option.id;
+      return <li key={option.id} className={"music-option" + (picked === option.id ? " picked" : "")}>
+        <button type="button" className="music-play" onClick={() => void preview.toggle(option.id)}
+          aria-label={`${isPlaying ? "Stop" : "Play"} preview of ${option.label}`} disabled={!track}>
+          {track?.coverUrl && <img src={track.coverUrl} alt="" width={52} height={52} />}
+          <span className="music-play-icon">{isLoading ? <span className="spinner" /> : <Icon name={isPlaying ? "stop" : "play"} size={16} />}</span>
+        </button>
+        <div className="music-meta">
+          <strong title={option.label}>{track ? track.title : option.label}</strong>
+          {track && <small>{track.artist}</small>}
+          {option.description && <p>{option.description}</p>}
+        </div>
+        <button type="button" className="button" disabled={disabled || waiting || submitting !== null}
+          onClick={() => void choose(option.id)}>{submitting === option.id || picked === option.id ? "Picked" : "Use"}</button>
+      </li>;
+    })}</ul>
+    <footer>
+      <button type="button" className="link-button" disabled={disabled || waiting || submitting !== null} onClick={() => void choose("none")}>No music</button>
+      <small>{preview.error || (waiting ? "Getting the track…" : "Or type what you’d like instead.")}</small>
+    </footer>
+  </section>;
+}
+
+/** Any other question or approval the agent asks: its prompt and option buttons. */
+export function QuestionCard({ interaction, disabled, onAnswer }: {
+  interaction: Interaction;
+  disabled: boolean;
+  onAnswer: (optionId: string) => Promise<void>;
+}) {
+  if (interaction.status !== "open") return null;
+  const answered = interaction.answer !== undefined;
+  return <section className="music-picker" aria-label="Question from the editor">
+    <header>
+      {interaction.request.title && <strong>{interaction.request.title}</strong>}
+      <p>{interaction.request.prompt}</p>
+    </header>
+    {interaction.request.options?.length ? <div className="question-options">{interaction.request.options.map(option =>
+      <button key={option.id} type="button" className="button" disabled={disabled || answered} title={option.description}
+        onClick={() => void onAnswer(option.id)}>{option.label}</button>)}
+    </div> : <footer><small>Reply in the chat below.</small></footer>}
+  </section>;
+}

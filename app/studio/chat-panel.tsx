@@ -2,13 +2,15 @@
 
 import type { EveMessage, EveMessagePart, EveToolPart } from "eve/react";
 import { useEveAgent } from "eve/react";
-import { activeTurn } from "eve/events";
+import { activeTurn, openInteractions } from "eve/events";
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { MAX_CLIPS_PER_MESSAGE } from "@/lib/server/media-paths";
 import { parseProgress } from "@/lib/studio/progress-label";
+import type { MusicCandidate } from "@/lib/studio/project";
 import { PROJECT_HEADER } from "@/lib/studio/session";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
+import { MusicPicker, QuestionCard, type Interaction } from "./music-picker";
 import { formatBytes, readJson, rejectFile, uploadClip, type ClipRef } from "./upload";
 
 type Attachment = { key: string; file: File; status: "uploading" | "ready" | "failed"; percent: number | null; clip?: ClipRef; error?: string };
@@ -23,6 +25,8 @@ const SUGGESTIONS = [
 const TOOL_TITLES: Record<string, { running: string; done: string; failed: string }> = {
   analyze_footage: { running: "Analyzing footage", done: "Analyzed footage", failed: "Footage analysis failed" },
   render_edit: { running: "Rendering the edit", done: "Rendered the edit", failed: "Render failed" },
+  find_music: { running: "Looking for music", done: "Looked for music", failed: "Music search failed" },
+  offer_music: { running: "Waiting for your pick", done: "Soundtrack picked", failed: "Soundtrack failed" },
 };
 
 // The chat names attached clips in a final line, so the agent reads them and the UI can show chips.
@@ -84,17 +88,40 @@ function ClipChips({ names }: { names: string[] }) {
   </ul>;
 }
 
-function PartView({ part, live }: { part: EveMessagePart; live: boolean }) {
+/** What a message needs to show and answer the agent's questions. */
+type Asking = {
+  projectId: string;
+  candidates: Record<string, MusicCandidate>;
+  disabled: boolean;
+  answer: (interactionId: string, optionId: string) => Promise<void>;
+};
+
+function PartView({ part, live, asking }: { part: EveMessagePart; live: boolean; asking: Asking }) {
+  const answer = (interaction: Interaction) => (optionId: string) => asking.answer(interaction.interactionId, optionId);
   switch (part.type) {
     case "reasoning": return <Reasoning text={part.text} active={live && part.state === "streaming"} />;
     case "text": return part.text.trim() ? <Markdown text={part.text} /> : null;
-    case "tool": return part.hidden || part.kind === "control" ? null : <Task part={part} />;
-    case "interaction": return <p className="muted">The editor is waiting for an answer this chat can’t show yet. Send a new message to continue.</p>;
+    case "tool": {
+      if (part.hidden || part.kind === "control") return null;
+      const interaction = part.interaction;
+      if (part.name === "offer_music" && interaction?.request.kind === "question") {
+        return <MusicPicker interaction={interaction} candidates={asking.candidates} projectId={asking.projectId}
+          disabled={asking.disabled} onAnswer={answer(interaction)} />;
+      }
+      return <>
+        <Task part={part} />
+        {interaction && interaction.request.kind !== "sign-in" && <QuestionCard interaction={interaction} disabled={asking.disabled} onAnswer={answer(interaction)} />}
+      </>;
+    }
+    case "interaction":
+      return part.request.kind === "sign-in"
+        ? <p className="muted">The editor is waiting for a sign-in this chat can’t show yet. Send a new message to continue.</p>
+        : <QuestionCard interaction={part} disabled={asking.disabled} onAnswer={answer(part)} />;
     default: return null;
   }
 }
 
-function MessageView({ message, live }: { message: EveMessage; live: boolean }) {
+function MessageView({ message, live, asking }: { message: EveMessage; live: boolean; asking: Asking }) {
   if (message.role === "user") {
     const raw = message.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
     const { text, names } = splitAttachments(raw);
@@ -105,7 +132,7 @@ function MessageView({ message, live }: { message: EveMessage; live: boolean }) 
   }
   return <div className="msg msg-assistant">
     {message.parts.map((part, index) =>
-      <PartView key={("id" in part && part.id) || ("callId" in part && part.callId) || index} part={part} live={live} />)}
+      <PartView key={("id" in part && part.id) || ("callId" in part && part.callId) || index} part={part} live={live} asking={asking} />)}
   </div>;
 }
 
@@ -119,9 +146,10 @@ function showsProgress(messages: readonly EveMessage[]) {
   return (tail.type === "reasoning" || tail.type === "text") && tail.state === "streaming";
 }
 
-export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
+export function ChatPanel({ projectId, title, musicCandidates, onActivity, onNewProject }: {
   projectId: string;
   title?: string;
+  musicCandidates: Record<string, MusicCandidate>;
   onActivity: () => void;
   onNewProject: () => void;
 }) {
@@ -134,8 +162,9 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
       try { localStorage.setItem(sessionKey(projectId), session.sessionId); } catch { /* Storage blocked. */ }
     },
     onEvent: event => {
-      // Refresh the preview when a render or analysis lands.
-      if (event.type === "call.settled" || event.type === "turn.settled") onActivity();
+      // Refresh the preview when a render or analysis lands, and the offered
+      // tracks (saved just before the question opens) when music is offered.
+      if (event.type === "call.settled" || event.type === "turn.settled" || event.type === "interaction.opened") onActivity();
     },
   });
   const [input, setInput] = useState("");
@@ -152,7 +181,9 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
   const { messages } = agent;
   const resuming = agent.status === "resuming";
   const working = activeTurn(agent.view) !== undefined || agent.status === "busy";
-  const busy = working || sending;
+  // A turn paused on a question still accepts a typed message: it answers the question.
+  const awaitingAnswer = openInteractions(agent.view).some(item => item.request.kind !== "sign-in" && item.answer === undefined);
+  const busy = (working && !awaitingAnswer) || sending;
   const uploading = attachments.some(a => a.status === "uploading");
   const ready = attachments.filter(a => a.status === "ready" && a.clip);
   const canSend = !busy && !resuming && !uploading && (input.trim().length > 0 || ready.length > 0);
@@ -251,6 +282,19 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
     event.target.value = "";
   }
 
+  const asking: Asking = {
+    projectId,
+    candidates: musicCandidates,
+    disabled: resuming,
+    answer: async (interactionId, optionId) => {
+      setNotice("");
+      try {
+        await agent.respond([{ interactionId, optionId }]);
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Couldn’t send your answer. Try again.");
+      }
+    },
+  };
   const lastIndex = messages.length - 1;
   const errorText = agent.error
     ? /401|unauthori/i.test(agent.error.message) ? "Your session expired. Reload the page and unlock the studio." : "The editor couldn’t finish that. Check your connection and send again."
@@ -278,9 +322,9 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
         </div>
       </div> : <div className="messages" aria-live="polite">
         {messages.map((message, index) =>
-          <MessageView key={message.id} message={message} live={working && index === lastIndex} />)}
+          <MessageView key={message.id} message={message} live={working && index === lastIndex} asking={asking} />)}
         {resuming && <div className="activity shimmer">Loading the conversation</div>}
-        {busy && !resuming && !showsProgress(messages) && <div className="activity shimmer">Thinking</div>}
+        {busy && !resuming && !awaitingAnswer && !showsProgress(messages) && <div className="activity shimmer">Thinking</div>}
         {errorText && <p className="chat-error" role="alert">{errorText}</p>}
       </div>}
     </div>
@@ -302,8 +346,8 @@ export function ChatPanel({ projectId, title, onActivity, onNewProject }: {
       <div className="composer-bar">
         <input ref={fileInput} type="file" accept=".mp4,.mov,video/mp4,video/quicktime" multiple hidden onChange={picked} />
         <button type="button" className="icon-button" onClick={() => fileInput.current?.click()} aria-label="Attach clips" title="Attach MP4 or MOV clips"><Icon name="attach" /></button>
-        <span className="composer-hint">{uploading ? "Uploading clips…" : busy ? "Working…" : "MP4 or MOV clips"}</span>
-        {working
+        <span className="composer-hint">{uploading ? "Uploading clips…" : awaitingAnswer ? "Pick above, or type an answer" : busy ? "Working…" : "MP4 or MOV clips"}</span>
+        {working && !awaitingAnswer
           ? <button type="button" className="send-button" onClick={() => void agent.cancel()} aria-label="Stop"><Icon name="stop" /></button>
           : <button type="submit" className="send-button" disabled={!canSend} aria-label="Send"><Icon name="send" /></button>}
       </div>

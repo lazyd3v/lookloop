@@ -11,3 +11,4 @@ export const validJobId = (id: string) => new RegExp('^' + uuid + '$', 'i').test
 export const videoExtension = (name: string) => name.match(/\.(mp4|mov)$/i)?.[1]?.toLowerCase();
 export const reelPath = (id: string) => `reels/${id}.mp4`;
 export const projectPath = (id: string) => `projects/${id}.json`;
+export const musicPath = (trackId: string) => `music/${trackId.toLowerCase()}.mp3`;
