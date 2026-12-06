@@ -82,6 +82,27 @@ export type Soundtrack = {
   startSec?: number;
 };
 
+/**
+ * A finished render. `cut` is the joined video before the soundtrack went on;
+ * it is absent when there is no soundtrack, because `video` is then the cut.
+ */
+export type RenderedReel = { video: Buffer; cut?: Buffer };
+
+// Bump when the same shots would produce different pictures (frame size,
+// frame rate, padding, encoder settings), so stored cuts are not reused.
+const CUT_VERSION = "v1";
+
+/**
+ * Identifies the pictures of a cut: the same shots of the same uploads in the
+ * same order give the same key, whatever the title or music. Undefined if a
+ * shot's clip is unknown.
+ */
+export function cutKey(segments: ReelPlan["segments"], clips: SourceClip[]): string | undefined {
+  const pathnames = new Map(clips.map(clip => [clip.id, clip.pathname]));
+  const shots = segments.map(({ clipId, startSec, endSec, overlay }) => [pathnames.get(clipId), startSec, endSec, overlay]);
+  return shots.some(([pathname]) => pathname === undefined) ? undefined : hashOf(JSON.stringify([CUT_VERSION, shots]));
+}
+
 /** Fade-out at the end of the reel, so the music doesn't stop mid-note. */
 const MUSIC_FADE_OUT_SEC = 1.2;
 
@@ -159,12 +180,16 @@ export async function stageSourceParts(file: string, source: ClipStream, writePa
   return parts;
 }
 
-// A project's warm sandbox stays alive this long after its last use, so the
-// next analysis or render reuses the originals already staged in it.
+// A project's sandbox keeps running this long after its last use, so the next
+// analysis or render starts at once.
 const KEEP_WARM_MS = 10 * 60_000;
+// When it stops, its disk (the staged originals) is saved, and kept this long
+// after its last use. Storing it costs less than downloading the originals
+// from Blob again, as long as the creator comes back within a few weeks.
+const KEEP_DISK_MS = 7 * 24 * 60 * 60_000;
 const KEEP_ALIVE_INTERVAL_MS = 60_000;
 // Bump to stop reusing sandboxes created with an older layout or settings.
-const WARM_LAYOUT_VERSION = "v1";
+const WARM_LAYOUT_VERSION = "v2";
 // Free disk to keep beyond an incoming original, for proxies and renders.
 const DISK_HEADROOM_BYTES = 4 * 1024 ** 3;
 // Shots cut at once. Each cut is short, so per-process seek and startup time
@@ -355,8 +380,9 @@ async function oneShotSandbox(snapshotId: string | undefined): Promise<MediaVM> 
  * The project's named sandbox, booted from the FFmpeg snapshot with no
  * egress. Direct downloads later allow only the Blob store's host, and that
  * stays the only reachable destination. It outlives each operation by
- * KEEP_WARM_MS. A stopped one resumes on its next command with a fresh disk,
- * so callers re-check staged files.
+ * KEEP_WARM_MS, then stops and saves its disk. Its next command resumes it
+ * with the disk as it was, for up to KEEP_DISK_MS; after that it starts again
+ * from the FFmpeg snapshot with an empty disk, so callers re-check staged files.
  */
 async function warmSandbox(workspace: string, snapshotId: string): Promise<MediaVM> {
   const { Sandbox } = await import("@vercel/sandbox");
@@ -365,7 +391,8 @@ async function warmSandbox(workspace: string, snapshotId: string): Promise<Media
   let sandbox: SandboxInstance;
   try {
     sandbox = await Sandbox.getOrCreate({
-      name, persistent: false, resources: { vcpus: 4 }, timeout: KEEP_WARM_MS,
+      name, persistent: true, snapshotExpiration: KEEP_DISK_MS, keepLastSnapshots: { count: 1 },
+      resources: { vcpus: 4 }, timeout: KEEP_WARM_MS,
       networkPolicy: "deny-all", source: { type: "snapshot", snapshotId }, signal: signal(),
     });
   } catch {
@@ -395,7 +422,7 @@ async function warmSandbox(workspace: string, snapshotId: string): Promise<Media
     await keepAlive();
   } catch (cause) {
     // Most likely the plan's maximum sandbox lifetime. Start a fresh session
-    // (fresh disk, full timeout) rather than risk it ending mid-operation.
+    // (same disk, full timeout) rather than risk it ending mid-operation.
     console.warn("LookLoop could not extend the warm sandbox; restarting it.", cause instanceof Error ? cause.message.slice(0, 200) : "");
     await sandbox.stop({ signal: AbortSignal.timeout(15_000) });
     await checkTools(run);
@@ -597,7 +624,9 @@ async function runLimited<T>(items: T[], limit: number, task: (item: T) => Promi
   if (failure) throw failure.cause;
 }
 
-async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress, log = noStageLog, soundtrack?: Soundtrack): Promise<Buffer> {
+const CUT_FILE = "cut.mp4";
+
+async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: string, plan: ReelPlan, progress = noProgress, log = noStageLog, soundtrack?: Soundtrack): Promise<RenderedReel> {
   const validated = validatePlan(plan, metadata);
   // Frame counts come from the running timeline position, so each shot ends on
   // the right frame of the whole reel. Compute them all before cutting in parallel.
@@ -647,15 +676,14 @@ async function renderStage(vm: MediaVM, { metadata, paths }: Staged, workDir: st
   progress("Joining shots into the final MP4", cutPercent());
   // Entries resolve relative to the list file, inside the work directory.
   await vm.write(`${workDir}/concat.txt`, Buffer.from(shots.map(({ file }) => `file '${file}'\n`).join("")));
-  const joined = soundtrack ? "silent.mp4" : "reel.mp4";
   await timed(log, "join", () =>
-    vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/${joined}`]),
+    vm.run("ffmpeg", [...ffFlags, "-f", "concat", "-safe", "1", "-i", `${workDir}/concat.txt`, "-c", "copy", "-movflags", "+faststart", `${workDir}/${CUT_FILE}`]),
     () => ({ shots: total }));
-  if (soundtrack) {
-    progress("Adding the soundtrack", 96);
-    await timed(log, "music", () => mixSoundtrack(vm, workDir, joined, "reel.mp4", timelineFrames / 30, soundtrack));
-  }
-  return vm.read(`${workDir}/reel.mp4`);
+  if (!soundtrack) return { video: await vm.read(`${workDir}/${CUT_FILE}`) };
+  progress("Adding the soundtrack", 96);
+  await timed(log, "music", () => mixSoundtrack(vm, workDir, CUT_FILE, "reel.mp4", timelineFrames / 30, soundtrack));
+  const [video, silent] = await Promise.all([vm.read(`${workDir}/reel.mp4`), vm.read(`${workDir}/${CUT_FILE}`)]);
+  return { video, cut: silent };
 }
 
 /**
@@ -678,6 +706,9 @@ async function mixSoundtrack(vm: MediaVM, workDir: string, video: string, output
   ]);
 }
 
+// Longer than any operation can run, so a live work directory is never removed.
+const STALE_WORK_MINUTES = 120;
+
 /**
  * Runs one operation in its own work directory, so operations sharing a warm
  * VM never touch each other's files. Staged originals live outside it.
@@ -687,6 +718,10 @@ async function withMedia<T>(mode: Mode, workspace: string | undefined, log: Stag
   const vm = await timed(log, "sandbox-ready", () => openMediaVM(mode, workspace), vm => ({ kind: vm.kind }));
   const workDir = `work-${randomUUID()}`;
   try {
+    // A persistent disk keeps whatever an interrupted operation left behind.
+    if (workspace) {
+      await vm.run("find", [".", "-maxdepth", "1", "-name", "work-*", "-mmin", `+${STALE_WORK_MINUTES}`, "-exec", "rm", "-rf", "--", "{}", "+"]).catch(() => undefined);
+    }
     await vm.run("mkdir", ["-p", SOURCES_DIR, workDir]);
     return await fn(vm, workDir);
   } finally {
@@ -711,10 +746,29 @@ export async function analyzeSources<T>(
 export async function renderReel(
   clips: MediaSource[], plan: ReelPlan, load: LoadSource,
   mode: Mode = "sandbox", { progress = noProgress, workspace, direct, log = noStageLog, soundtrack }: MediaOptions & { soundtrack?: Soundtrack } = {},
-): Promise<Buffer> {
+): Promise<RenderedReel> {
   progress("Starting the video processor");
   return withMedia(mode, workspace, log, async (vm, workDir) =>
     renderStage(vm, await stageClips(vm, clips, load, { progress, direct, log }), workDir, plan, progress, log, soundtrack));
+}
+
+/**
+ * Lays a soundtrack under a cut made earlier, without the source footage:
+ * nothing is staged or re-encoded, so it takes seconds.
+ */
+export async function mixReel(
+  cut: Buffer, soundtrack: Soundtrack,
+  mode: Mode = "sandbox", { progress = noProgress, workspace, log = noStageLog }: Pick<MediaOptions, "progress" | "workspace" | "log"> = {},
+): Promise<Buffer> {
+  progress("Starting the video processor");
+  return withMedia(mode, workspace, log, async (vm, workDir) => {
+    await vm.write(`${workDir}/${CUT_FILE}`, cut);
+    const durationSec = parseNumber((await vm.run("ffprobe", ["-v", "error", ...inputFlags, "-show_entries", "format=duration", "-of", "csv=p=0", `${workDir}/${CUT_FILE}`])).trim());
+    if (!durationSec) throw new Error("The stored cut could not be read.");
+    progress("Adding the soundtrack", 60);
+    await timed(log, "music", () => mixSoundtrack(vm, workDir, CUT_FILE, "reel.mp4", durationSec, soundtrack), { reused: true });
+    return vm.read(`${workDir}/reel.mp4`);
+  });
 }
 
 // Keep media in a single short-lived sandbox instead of retransferring it between phases.
@@ -727,6 +781,6 @@ export async function produceReel(
   return withMedia(mode, undefined, noStageLog, async (vm, workDir) => {
     const staged = await stageClips(vm, clips, load);
     const plan = validatePlan(await createPlan(prepareAnalysis(vm, staged, workDir)), staged.metadata);
-    return { plan, video: await renderStage(vm, staged, workDir, plan) };
+    return { plan, video: (await renderStage(vm, staged, workDir, plan)).video };
   });
 }

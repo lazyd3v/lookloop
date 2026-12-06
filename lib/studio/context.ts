@@ -12,8 +12,9 @@ export function projectContext(project: Project | null) {
     })),
     soundtrack: project.soundtrack === undefined ? "not chosen yet" : project.soundtrack === null ? "creator chose no music"
       : (({ trackId, title, artist, bpm, lengthSec, moods }) => ({ trackId, title, artist, bpm, lengthSec, moods }))(project.soundtrack),
-    renders: project.renders.slice(-5).map(render => ({
-      renderId: render.id, title: render.title, durationSec: render.durationSec, music: render.music?.title ?? null,
+    // `version` is the "v1, v2…" label the creator sees in the render list.
+    renders: project.renders.map((render, index) => ({ render, version: index + 1 })).slice(-5).map(({ render, version }) => ({
+      version, renderId: render.id, title: render.title, durationSec: render.durationSec, music: render.music?.title ?? null,
       segments: render.segments.map(({ clipId, startSec, endSec }) => ({ clipId, startSec, endSec })),
     })),
   };

@@ -10,5 +10,7 @@ export const validClipPath = (path: string) => clipPath.test(path);
 export const validJobId = (id: string) => new RegExp('^' + uuid + '$', 'i').test(id);
 export const videoExtension = (name: string) => name.match(/\.(mp4|mov)$/i)?.[1]?.toLowerCase();
 export const reelPath = (id: string) => `reels/${id}.mp4`;
+/** The video of a cut before its soundtrack, keyed by its shots (see `cutKey`). */
+export const cutPath = (key: string) => `cuts/${key}.mp4`;
 export const projectPath = (id: string) => `projects/${id}.json`;
 export const musicPath = (trackId: string) => `music/${trackId.toLowerCase()}.mp3`;

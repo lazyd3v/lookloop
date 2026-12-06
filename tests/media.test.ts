@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { analyzeSources, produceReel, renderReel, UnreadableClipError } from "../lib/pipeline/media";
+import { analyzeSources, cutKey, mixReel, produceReel, renderReel, UnreadableClipError } from "../lib/pipeline/media";
 import { validatePlan, type ReelPlan, type SourceClip } from "../lib/pipeline/plan";
 
 const exec = promisify(execFile);
@@ -155,8 +155,8 @@ test("a project workspace stages each original once and keeps concurrent operati
       segments: [0, 1, 2, 3].map(i => ({ clipId: clips[i % 2].id, startSec: i * 0.5, endSec: i * 0.5 + 0.5, overlay: i ? "" : overlay, reason: "Test." })),
     });
     const [first, second] = await Promise.all([
-      renderReel(clips, plan("First"), load, "local", { workspace }),
-      renderReel(clips, plan("Second"), load, "local", { workspace }),
+      renderReel(clips, plan("First"), load, "local", { workspace }).then(reel => reel.video),
+      renderReel(clips, plan("Second"), load, "local", { workspace }).then(reel => reel.video),
     ]);
     assert.deepEqual(loaded, ["a", "b"], "renders reuse the staged originals");
     for (const video of [first, second]) {
@@ -219,10 +219,10 @@ test("FFmpeg mixes a chosen soundtrack under the cut, looped and trimmed to the 
     const track = join(dir, "track.mp3");
     // Shorter than the reel once its first second is skipped, so it has to loop.
     await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100", "-t", "3", "-c:a", "libmp3lame", track]);
-    const video = await renderReel([clip], {
-      title: "Music", summary: "Three shots.", decisions: ["Test."], caption: "",
-      segments: [0, 2, 4].map(startSec => ({ clipId: "a", startSec, endSec: startSec + 1.5, overlay: "", reason: "Test." })),
-    }, async () => createReadStream(clip.pathname), "local", { soundtrack: { data: await readFile(track), extension: "mp3", startSec: 1 } });
+    const segments = [0, 2, 4].map(startSec => ({ clipId: "a", startSec, endSec: startSec + 1.5, overlay: "", reason: "Test." }));
+    const soundtrack = { data: await readFile(track), extension: "mp3" as const, startSec: 1 };
+    const { video, cut } = await renderReel([clip], { title: "Music", summary: "Three shots.", decisions: ["Test."], caption: "", segments },
+      async () => createReadStream(clip.pathname), "local", { soundtrack });
     const output = join(dir, "reel.mp4");
     await writeFile(output, video);
     const info = JSON.parse((await exec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,codec_name,duration,channels",
@@ -241,6 +241,31 @@ test("FFmpeg mixes a chosen soundtrack under the cut, looped and trimmed to the 
     // ...and fades out at the end.
     const end = await exec("ffmpeg", ["-v", "info", "-ss", "4.35", "-i", output, "-map", "0:a", "-af", "volumedetect", "-f", "null", "-"]);
     assert.ok(Number(/mean_volume: (-?[\d.]+) dB/.exec(end.stderr)?.[1]) < meanDb - 6, "fades out");
+
+    // The cut comes back without sound, and gets the same soundtrack again with no source footage at all.
+    assert.ok(cut);
+    const cutFile = join(dir, "cut.mp4");
+    await writeFile(cutFile, cut);
+    const cutStreams = (await exec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", cutFile])).stdout.trim();
+    assert.equal(cutStreams, "video");
+    await rm(clip.pathname);
+    const remixed = join(dir, "remixed.mp4");
+    await writeFile(remixed, await mixReel(cut, soundtrack, "local"));
+    const pictures = async (file: string) => (await exec("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v", "-c", "copy", "-f", "md5", "-"])).stdout;
+    assert.equal(await pictures(remixed), await pictures(output), "the pictures are not encoded again");
+    assert.equal(await pictures(remixed), await pictures(cutFile));
+    const remixedAudio = (await exec("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,duration", "-of", "csv=p=0", remixed])).stdout.trim().split(",");
+    assert.equal(remixedAudio[0], "aac");
+    assert.ok(Math.abs(Number(remixedAudio[1]) - 4.5) < 0.1, `audio ${remixedAudio[1]}`);
+
+    // The key names the pictures only: same shots, same key; any other shot, clip or upload, another key.
+    const key = cutKey(segments, [clip]);
+    assert.match(key ?? "", /^[0-9a-f]{64}$/);
+    assert.equal(cutKey(segments.map(segment => ({ ...segment, reason: "Other words." })), [clip]), key);
+    assert.notEqual(cutKey(segments.map((segment, i) => i ? segment : { ...segment, endSec: 1.4 }), [clip]), key);
+    assert.notEqual(cutKey([...segments].reverse(), [clip]), key);
+    assert.notEqual(cutKey(segments, [{ ...clip, pathname: "clips/another-upload.mp4" }]), key);
+    assert.equal(cutKey(segments, []), undefined);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

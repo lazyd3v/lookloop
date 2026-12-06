@@ -6,7 +6,7 @@ export type ClipMetadata = SourceClip & { durationSec: number; width: number; he
 export const reelPlanSchema = z.object({
   title: z.string().min(1).max(64),
   summary: z.string().min(1).max(320),
-  decisions: z.array(z.string().min(1).max(180)).min(1).max(5),
+  decisions: z.array(z.string().min(1).max(180)).max(5).default([]),
   segments: z.array(z.object({
     clipId: z.string(),
     startSec: z.number().min(0),
